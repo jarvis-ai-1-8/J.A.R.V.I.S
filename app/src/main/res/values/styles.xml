@@ -1,0 +1,11 @@
+<resources>
+
+    <!-- Base application theme. -->
+    <style name="AppTheme" parent="Theme.JarvisAssistant">
+        <item name="colorPrimary">#00E5FF</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">#00E5FF</item>
+        <item name="android:windowBackground">#0F1026</item>
+    </style>
+
+</resources>

@@ -1,0 +1,5 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#00E5FF" />
+    <shadow android:color="#00E5FF" android:radius="20dp" />
+</shape>
