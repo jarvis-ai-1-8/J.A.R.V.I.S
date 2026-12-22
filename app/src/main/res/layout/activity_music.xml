@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/themeBg">
+
+<LinearLayout
+    android:id="@+id/libraryView"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="10dp">
+        <ImageButton android:id="@+id/btnBack" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@drawable/ic_arrow_right" android:rotation="180" android:padding="8dp" app:tint="?attr/themeTextPrimary" android:contentDescription="Back" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Spotube Music" android:textColor="?attr/themeTextPrimary" android:textSize="22sp" android:textStyle="bold" android:fontFamily="sans-serif-medium" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Open-source music streaming section" android:textColor="?attr/themeTextMuted" android:textSize="12sp" android:layout_marginTop="2dp" />
+        </LinearLayout>
+        <ImageButton android:id="@+id/btnImportExport" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_save" app:tint="?attr/themeAccent" android:contentDescription="Import/Export" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_jarvis_action_card" android:padding="8dp" android:layout_marginBottom="10dp">
+        <EditText android:id="@+id/etSearch" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:hint="Search songs, artists..." android:textColor="?attr/themeTextPrimary" android:textColorHint="?attr/themeTextMuted" android:background="@android:color/transparent" android:padding="10dp" android:imeOptions="actionSearch" android:inputType="text" android:maxLines="1" />
+        <ImageButton android:id="@+id/btnSearch" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_search" app:tint="?attr/themeAccent" android:contentDescription="Search" />
+    </LinearLayout>
+
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:layout_marginBottom="8dp">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
+            <TextView android:id="@+id/tabForYou" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="For You" android:textStyle="bold" android:textColor="?attr/themeTextPrimary" android:background="@drawable/bg_jarvis_action_card" android:layout_marginEnd="6dp" />
+            <TextView android:id="@+id/tabTrending" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="Trending" android:textColor="?attr/themeTextMuted" android:background="@drawable/bg_jarvis_action_card" android:layout_marginEnd="6dp" />
+            <TextView android:id="@+id/tabFavorites" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="Favorites" android:textColor="?attr/themeTextMuted" android:background="@drawable/bg_jarvis_action_card" android:layout_marginEnd="6dp" />
+            <TextView android:id="@+id/tabRecents" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="Recents" android:textColor="?attr/themeTextMuted" android:background="@drawable/bg_jarvis_action_card" android:layout_marginEnd="6dp" />
+            <TextView android:id="@+id/tabPlaylists" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="Playlists" android:textColor="?attr/themeTextMuted" android:background="@drawable/bg_jarvis_action_card" android:layout_marginEnd="6dp" />
+            <TextView android:id="@+id/tabDownloads" android:layout_width="wrap_content" android:layout_height="36dp" android:paddingStart="14dp" android:paddingEnd="14dp" android:gravity="center" android:text="Downloads" android:textColor="?attr/themeTextMuted" android:background="@drawable/bg_jarvis_action_card" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView android:id="@+id/tvStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Loading trending music..." android:textColor="?attr/themeTextMuted" android:textSize="13sp" android:layout_marginBottom="8dp" />
+    <ProgressBar android:id="@+id/progress" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal" android:visibility="gone" />
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvResults" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipToPadding="false" android:paddingBottom="8dp" />
+
+    <LinearLayout android:id="@+id/nowPlayingBar" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/bg_jarvis_action_card" android:padding="10dp" android:visibility="gone">
+        <TextView android:id="@+id/tvNowPlaying" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/themeTextPrimary" android:textSize="13sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:text="Now playing" />
+        <TextView android:id="@+id/tvNowPlayingSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/themeTextMuted" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="8dp">
+            <ImageButton android:id="@+id/btnPrev" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_previous" app:tint="?attr/themeTextPrimary" android:contentDescription="Previous" />
+            <ImageButton android:id="@+id/btnPlayPause" android:layout_width="44dp" android:layout_height="44dp" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_play" app:tint="?attr/themeAccent" android:contentDescription="Play/Pause" />
+            <ImageButton android:id="@+id/btnNext" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_next" app:tint="?attr/themeTextPrimary" android:contentDescription="Next" />
+            <ImageButton android:id="@+id/btnFavorite" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="12dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/btn_star_big_off" app:tint="?attr/themeAccent" android:contentDescription="Favorite" />
+            <ImageButton android:id="@+id/btnOpenPlayer" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="8dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_slideshow" app:tint="?attr/themeAccent" android:contentDescription="Full player" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
+
+<ScrollView android:id="@+id/fullPlayerView" android:layout_width="match_parent" android:layout_height="match_parent" android:background="?attr/themeBg" android:visibility="gone" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+        <ImageButton android:id="@+id/btnClosePlayer" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@drawable/ic_arrow_right" android:rotation="90" android:padding="8dp" app:tint="?attr/themeTextPrimary" android:contentDescription="Close player" />
+        <ImageView android:id="@+id/ivPlayerArt" android:layout_width="220dp" android:layout_height="220dp" android:layout_gravity="center_horizontal" android:layout_marginTop="16dp" android:src="@drawable/ic_music_note" android:scaleType="centerCrop" android:contentDescription="Artwork" />
+        <TextView android:id="@+id/tvPlayerTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/themeTextPrimary" android:textSize="20sp" android:textStyle="bold" android:gravity="center" android:layout_marginTop="16dp" android:maxLines="2" android:ellipsize="end" />
+        <TextView android:id="@+id/tvPlayerArtist" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/themeTextMuted" android:textSize="14sp" android:gravity="center" android:layout_marginTop="4dp" />
+        <SeekBar android:id="@+id/seekBar" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <TextView android:id="@+id/tvPos" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="0:00" android:textColor="?attr/themeTextMuted" android:textSize="12sp" />
+            <TextView android:id="@+id/tvDur" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0:00" android:textColor="?attr/themeTextMuted" android:textSize="12sp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="10dp">
+            <ImageButton android:id="@+id/btnShuffle" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_rotate" app:tint="?attr/themeTextMuted" android:contentDescription="Shuffle" />
+            <ImageButton android:id="@+id/btnPlayerPrev" android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="8dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_previous" app:tint="?attr/themeTextPrimary" android:contentDescription="Previous" />
+            <ImageButton android:id="@+id/btnPlayerPlayPause" android:layout_width="56dp" android:layout_height="56dp" android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_play" app:tint="?attr/themeAccent" android:contentDescription="Play/Pause" />
+            <ImageButton android:id="@+id/btnPlayerNext" android:layout_width="48dp" android:layout_height="48dp" android:layout_marginEnd="8dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_media_next" app:tint="?attr/themeTextPrimary" android:contentDescription="Next" />
+            <ImageButton android:id="@+id/btnRepeat" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_revert" app:tint="?attr/themeTextMuted" android:contentDescription="Repeat" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="10dp">
+            <ImageButton android:id="@+id/btnPlayerFavorite" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/btn_star_big_off" app:tint="?attr/themeAccent" android:contentDescription="Favorite" />
+            <ImageButton android:id="@+id/btnDownload" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="10dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/stat_sys_download" app:tint="?attr/themeAccent" android:contentDescription="Download" />
+            <ImageButton android:id="@+id/btnAddPlaylist" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="10dp" android:background="@drawable/bg_jarvis_icon_square" android:src="@android:drawable/ic_menu_add" app:tint="?attr/themeAccent" android:contentDescription="Add to playlist" />
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Lyrics" android:textColor="?attr/themeTextPrimary" android:textSize="16sp" android:textStyle="bold" android:layout_marginTop="16dp" />
+        <TextView android:id="@+id/tvLyricsStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Lyrics will appear here." android:textColor="?attr/themeTextMuted" android:textSize="12sp" android:layout_marginTop="4dp" />
+        <TextView android:id="@+id/tvLyrics" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/themeTextPrimary" android:textSize="14sp" android:lineSpacingExtra="4dp" android:layout_marginTop="8dp" android:layout_marginBottom="20dp" />
+    </LinearLayout>
+</ScrollView>
+</FrameLayout>

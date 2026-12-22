@@ -28,10 +28,34 @@ class CommandExecutor(
                 youtubeManager.playVideo(resolvedSong)
             }
             is JarvisCommand.SearchYouTube -> youtubeManager.searchYouTube(command.query)
-            is JarvisCommand.PauseMedia -> youtubeManager.pausePlayback()
-            is JarvisCommand.ResumeMedia -> youtubeManager.resumePlayback()
-            is JarvisCommand.NextMedia -> youtubeManager.nextMedia()
-            is JarvisCommand.PreviousMedia -> youtubeManager.previousMedia()
+            is JarvisCommand.PauseMedia -> {
+                if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
+                    if (com.jarvis.assistant.ui.music.MusicPlaybackService.isPlaying.value) {
+                        com.jarvis.assistant.ui.music.MusicPlaybackService.toggle(com.jarvis.assistant.JarvisApp.instance)
+                    }
+                    "Paused music."
+                } else youtubeManager.pausePlayback()
+            }
+            is JarvisCommand.ResumeMedia -> {
+                if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
+                    if (!com.jarvis.assistant.ui.music.MusicPlaybackService.isPlaying.value) {
+                        com.jarvis.assistant.ui.music.MusicPlaybackService.toggle(com.jarvis.assistant.JarvisApp.instance)
+                    }
+                    "Resumed music."
+                } else youtubeManager.resumePlayback()
+            }
+            is JarvisCommand.NextMedia -> {
+                if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
+                    com.jarvis.assistant.ui.music.MusicPlaybackService.next(com.jarvis.assistant.JarvisApp.instance)
+                    "Next track."
+                } else youtubeManager.nextMedia()
+            }
+            is JarvisCommand.PreviousMedia -> {
+                if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
+                    com.jarvis.assistant.ui.music.MusicPlaybackService.prev(com.jarvis.assistant.JarvisApp.instance)
+                    "Previous track."
+                } else youtubeManager.previousMedia()
+            }
             is JarvisCommand.SubscribeChannel -> youtubeManager.subscribeToChannel()
             is JarvisCommand.ToggleFullscreen -> youtubeManager.toggleFullscreen()
 

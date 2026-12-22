@@ -117,6 +117,9 @@ class PhoneControlManager(
             "app store" to "com.android.vending",
 
             // Entertainment
+            "spotube" to "oss.krtirtho.spotube",
+            "music" to "oss.krtirtho.spotube",
+            "music streaming" to "oss.krtirtho.spotube",
             "spotify" to "com.spotify.music",
             "netflix" to "com.netflix.mediaclient",
             "amazon prime" to "com.amazon.avod.thirdpartyclient",
@@ -663,6 +666,19 @@ class PhoneControlManager(
         if (domainMatch != null || clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("www.")) {
             val urlTarget = domainMatch?.groupValues?.get(1) ?: clean
             return openUrl(urlTarget)
+        }
+
+        // Special case: Jarvis Music Streaming section (Spotube-style native section)
+        if (clean == "music" || clean == "music streaming" || clean == "spotube music" || clean == "jarvis music") {
+            return try {
+                val intent = Intent(context, com.jarvis.assistant.ui.music.MusicActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ActivityLauncherHelper.startActivitySafely(context, intent)
+                "Opening Music."
+            } catch (e: Exception) {
+                "Failed to open Music."
+            }
         }
 
         // Special case: Camera

@@ -40,6 +40,7 @@ import com.jarvis.assistant.network.GeminiLiveWebSocket
 import com.jarvis.assistant.ui.home.MainActivity
 import com.jarvis.assistant.util.PermissionHelper
 import com.jarvis.assistant.util.PromptGenerator
+import com.jarvis.assistant.ui.music.MusicPlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -366,7 +367,7 @@ class JarvisConversationService : Service() {
         val bulk = com.jarvis.assistant.automation.agent.TaskGoal.fromUserUtterance(goal).isBulkAction
         return when {
             bulk && goal.contains("instagram") -> 480_000L
-            goal.contains("spotify") && listOf("play", "bajao", "chalao").any(goal::contains) -> 120_000L
+            (goal.contains("spotify") || goal.contains("spotube")) && listOf("play", "bajao", "chalao").any(goal::contains) -> 120_000L
             else -> 25_000L
         }
     }
@@ -377,6 +378,7 @@ class JarvisConversationService : Service() {
         val text = goal.lowercase(Locale.ROOT)
         return when {
             "instagram" in text -> "instagram"
+            "spotube" in text -> "spotube"
             "spotify" in text -> "spotify"
             "youtube" in text -> "youtube"
             "amazon" in text -> "amazon"
@@ -385,6 +387,8 @@ class JarvisConversationService : Service() {
             "where is my train" in text || ("train" in text && ("station" in text || "route" in text || "secunderabad" in text || "kagaznagar" in text)) -> "whereismytrain"
             "google photos" in text || "photos app" in text -> "photos"
             "chrome" in text || "browser" in text || "github" in text || "repository" in text || "google search" in text -> "chrome"
+            (text.contains("play") || text.contains("song") || text.contains("music") || text.contains("gaana") || text.contains("gana") || text.contains("bajao")) &&
+                !text.contains("youtube") && !text.contains("video") -> "spotube"
             else -> null
         }
     }
@@ -746,6 +750,7 @@ class JarvisConversationService : Service() {
 
     private fun beginActiveConversation(wakeTriggered: Boolean = false) {
         if (_isSessionOn.value) return
+        duckMusicForAssistant()
         com.jarvis.assistant.automation.agent.AgentTaskEngine.resetForSession()
         isAutonomousContinuationTurn = false
         synchronized(autonomousAudioLock) {
@@ -2465,6 +2470,7 @@ class JarvisConversationService : Service() {
         val openIntent = listOf("open", "launch", "start", "kholo", "khol do", "app kholo")
             .any(normalizedGoal::contains)
         val expectedAppWords = when {
+            expectedPackage == "spotube" -> setOf("spotube")
             expectedPackage == "spotify" -> setOf("spotify")
             expectedPackage == "instagram" -> setOf("instagram", "insta")
             expectedPackage == "chrome" -> setOf("chrome", "browser", "google")
@@ -2485,7 +2491,7 @@ class JarvisConversationService : Service() {
 
         val targetTerms = normalizedGoal.split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 3 }
-            .filterNot { it in setOf("jarvis", "please", "open", "launch", "start", "spotify", "youtube", "instagram", "playlist", "meri", "mera", "par", "mein", "find", "search", "look", "song", "track", "play", "karo", "kar", "do", "dhundo", "dhoondh", "liked", "reels", "posts", "unlike", "all", "every", "the", "for", "and", "with", "aur", "ko", "pe", "se", "ke", "ki", "ka", "bajao", "wale", "wali") }
+            .filterNot { it in setOf("jarvis", "please", "open", "launch", "start", "spotube", "spotify", "youtube", "instagram", "playlist", "meri", "mera", "par", "mein", "find", "search", "look", "song", "track", "play", "music", "karo", "kar", "do", "dhundo", "dhoondh", "liked", "reels", "posts", "unlike", "all", "every", "the", "for", "and", "with", "aur", "ko", "pe", "se", "ke", "ki", "ka", "bajao", "wale", "wali") }
         val matchingVisibleItems = elements.filter { item ->
             !item.isEditable && item.hasTextOrDesc && targetTerms.isNotEmpty() &&
                 targetTerms.all { term -> item.primaryLabel.lowercase(Locale.ROOT).contains(term) }
@@ -2493,8 +2499,8 @@ class JarvisConversationService : Service() {
 
         val playbackRequested = listOf("play", "play karo", "play it", "bajao").any(normalizedGoal::contains)
         if (playbackRequested) {
-            val spotifyOrYoutube = packageName.contains("spotify") || packageName.contains("youtube")
-            if (!spotifyOrYoutube || matchingVisibleItems.size != 1) {
+            val supportedMusicPlayer = packageName.contains("spotify") || packageName.contains("spotube") || packageName.contains("youtube")
+            if (!supportedMusicPlayer || matchingVisibleItems.size != 1) {
                 return false to "Could not uniquely match the requested track in the active player"
             }
             val playbackEvidence = elements.any { item ->
@@ -2923,6 +2929,7 @@ class JarvisConversationService : Service() {
     }
 
     private fun stopActiveConversation() {
+        unduckMusicAfterAssistant()
         inactivityJob?.cancel()
         inactivityJob = null
         com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
@@ -2972,7 +2979,7 @@ class JarvisConversationService : Service() {
 
     private fun enterStandby(announce: Boolean = false) {
         if (_isStandby.value) return
-        abandonAudioDuckFocus()
+        unduckMusicAfterAssistant()
         com.jarvis.assistant.audio.JarvisSoundEffects.playStandbySound()
         isPendingBackgroundTransition = false
         stopActiveConversation()
@@ -3198,6 +3205,43 @@ class JarvisConversationService : Service() {
     }
 
     private var currentFocusRequest: Any? = null
+    @Volatile private var musicWasPlayingBeforeDuck = false
+
+    /**
+     * Ducks/pauses Jarvis music when the assistant starts listening/speaking so
+     * the mic and TTS are clear. Audio focus is also requested for other players.
+     */
+    private fun duckMusicForAssistant() {
+        try {
+            val wasPlaying = MusicPlaybackService.isActive() && MusicPlaybackService.isPlaying.value
+            if (wasPlaying) {
+                musicWasPlayingBeforeDuck = true
+                MusicPlaybackService.toggle(applicationContext) // pause
+                Log.d("JarvisService", "Music ducked for assistant conversation")
+            }
+        } catch (e: Exception) {
+            Log.w("JarvisService", "Failed to duck music: ${e.message}")
+        }
+        requestAudioDuckFocus()
+    }
+
+    /**
+     * Restores music after the assistant conversation/standby transition if we paused it.
+     */
+    private fun unduckMusicAfterAssistant() {
+        abandonAudioDuckFocus()
+        try {
+            if (musicWasPlayingBeforeDuck) {
+                musicWasPlayingBeforeDuck = false
+                if (MusicPlaybackService.isActive() && !MusicPlaybackService.isPlaying.value) {
+                    MusicPlaybackService.toggle(applicationContext) // resume
+                    Log.d("JarvisService", "Music resumed after assistant conversation")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("JarvisService", "Failed to resume music after duck: ${e.message}")
+        }
+    }
 
     private fun requestAudioDuckFocus() {
         try {
@@ -3239,7 +3283,7 @@ class JarvisConversationService : Service() {
 
     private fun onWakeWordDetected() {
         if (!_isStandby.value) return
-        requestAudioDuckFocus()
+        duckMusicForAssistant()
         vibrateBriefly()
         com.jarvis.assistant.audio.JarvisSoundEffects.playWakeSound()
         exitStandbyListening()
@@ -3274,6 +3318,7 @@ class JarvisConversationService : Service() {
     // ---------------------------------------------------------------------
 
     private fun fullStop() {
+        unduckMusicAfterAssistant()
         stopActiveConversation()
         exitStandbyListening()
         _isStandby.value = false

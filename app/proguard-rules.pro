@@ -37,3 +37,8 @@
     public static int v(...);
     public static int i(...);
 }
+
+# NewPipeExtractor
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**

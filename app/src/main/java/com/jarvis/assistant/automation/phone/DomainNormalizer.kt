@@ -97,6 +97,7 @@ object DomainNormalizer {
         // Media & Streaming
         "netflix" to "netflix.com",
         "net flix" to "netflix.com",
+        "spotube" to "github.com/KRTirtho/spotube",
         "spotify" to "spotify.com",
         "spo ti fy" to "spotify.com",
         "prime video" to "primevideo.com",

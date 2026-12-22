@@ -500,8 +500,8 @@ object AgentTaskEngine {
                 "Understand goal", "Open Instagram", "Navigate to liked content", "Observe and process matching items",
                 "Scroll and wait for more items", "Verify list end and results"
             )
-            text.contains("spotify") && (text.contains("play") || text.contains("find") || text.contains("search")) -> listOf(
-                "Understand goal", "Open Spotify", "Search for the requested track", "Select one unique match", "Verify playback"
+            (text.contains("spotube") || text.contains("spotify")) && (text.contains("play") || text.contains("find") || text.contains("search")) -> listOf(
+                "Understand goal", "Open music streaming app", "Search for the requested track", "Select one unique match", "Verify playback"
             )
             else -> listOf("Understand goal", "Open or confirm the target app", "Perform the requested action", "Verify the resulting state")
         }
@@ -511,6 +511,7 @@ object AgentTaskEngine {
         "Understand goal" -> "Classify the request and identify the requested outcome."
         "Open Instagram" -> "Bring Instagram to the foreground and confirm it is active."
         "Open Spotify" -> "Bring Spotify to the foreground and confirm it is active."
+        "Open music streaming app" -> "Bring the music streaming app to the foreground and confirm it is active."
         "Navigate to liked content" -> "Reach an identifiable liked-items list before changing items."
         "Observe and process matching items" -> "Resolve each item from a fresh accessibility observation and verify each change."
         "Scroll and wait for more items" -> "Scroll only after visible matches are handled, then wait for fresh content."
