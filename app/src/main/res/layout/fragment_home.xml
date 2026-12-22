@@ -462,9 +462,10 @@
                         android:includeFontPadding="false" />
 
                     <TextView
+                        android:id="@+id/tvQuickCameraStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Open"
+                        android:text="Vision off"
                         android:textColor="?attr/themeTextMuted"
                         android:textSize="10sp"
                         android:fontFamily="sans-serif"

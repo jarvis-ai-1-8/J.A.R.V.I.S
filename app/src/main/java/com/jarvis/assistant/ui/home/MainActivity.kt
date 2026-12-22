@@ -141,6 +141,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val cameraPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startCameraVision()
+        } else {
+            Toast.makeText(this, "Camera permission is required for Jarvis camera vision.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun toggleCameraVision() {
+        val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+        if (cameraManager.isCapturing.value) {
+            JarvisConversationService.stopCameraCapture()
+            Toast.makeText(this, "Camera vision stopped.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
+            Toast.makeText(this, "Start Jarvis and wait for LIVE before using camera vision.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+            return
+        }
+        startCameraVision()
+    }
+
+    private fun startCameraVision() {
+        if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+            JarvisConversationService.stopScreenCapture()
+        }
+        val started = JarvisConversationService.startCameraCapture(this, useFrontCamera = false)
+        if (started) {
+            Toast.makeText(this, "Camera vision is on. Jarvis can now see through the camera.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Could not start camera vision.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         com.jarvis.assistant.util.ThemeManager.applyTheme(this)
         val prefs = com.jarvis.assistant.JarvisApp.instance.preferences

@@ -103,7 +103,11 @@ class HomeFragment : Fragment() {
         }
 
         binding.btnCameraQuick.setOnClickListener {
+            (activity as? MainActivity)?.toggleCameraVision()
+        }
+        binding.btnCameraQuick.setOnLongClickListener {
             startActivity(Intent(requireContext(), com.jarvis.assistant.ui.camera.CameraActivity::class.java))
+            true
         }
 
         // Weather Card Click -> Refresh or Request Permission
@@ -344,6 +348,22 @@ class HomeFragment : Fragment() {
                         }
                         binding.tvQuickScreenShareStatus.setTextColor(
                             if (sharing && hasFrame) Color.parseColor("#10B981")
+                            else ContextCompat.getColor(requireContext(), R.color.text_subtle)
+                        )
+                    }
+                }
+
+                launch {
+                    val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+                    combine(cameraManager.isCapturing, cameraManager.hasReceivedFrame) { active, hasFrame -> active to hasFrame }
+                        .collect { (active, hasFrame) ->
+                        binding.tvQuickCameraStatus.text = when {
+                            !active -> "Vision off"
+                            !hasFrame -> "Starting…"
+                            else -> "Vision on"
+                        }
+                        binding.tvQuickCameraStatus.setTextColor(
+                            if (active && hasFrame) Color.parseColor("#10B981")
                             else ContextCompat.getColor(requireContext(), R.color.text_subtle)
                         )
                     }
