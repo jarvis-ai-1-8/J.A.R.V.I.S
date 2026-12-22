@@ -165,6 +165,7 @@ class JarvisConversationService : Service() {
         }
 
         val isScreenSharing: StateFlow<Boolean> = com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing
+        val isCameraActive: StateFlow<Boolean> = com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing
 
         fun elevateToMediaProjection(): Boolean {
             return activeInstance?.elevateToMediaProjection() == true
@@ -187,6 +188,8 @@ class JarvisConversationService : Service() {
             captureManager.onStoppedListener = {
                 activeInstance?.demoteFromMediaProjection()
             }
+            // Camera and screen share cannot both be active at once.
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
             return captureManager.startCapture(projection, metrics) { jpegBytes ->
                 val frameInstance = activeInstance ?: return@startCapture
                 if (frameInstance.canSendVideoFrame()) {
@@ -201,16 +204,47 @@ class JarvisConversationService : Service() {
         fun sendImmediateVideoFrame(jpegBytes: ByteArray) {
             val instance = activeInstance ?: return
             val ws = instance.liveWebSocket ?: return
-            // Screen imagery is opt-in. Gemini Live accepts concurrent real-time modalities,
+            // Screen/camera imagery is opt-in. Gemini Live accepts concurrent real-time modalities,
             // including while a response or tool action is in progress.
-            if (!com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value ||
-                !ws.isSessionReady() || jpegBytes.isEmpty()) return
+            if (!isVisualInputActive() || !ws.isSessionReady() || jpegBytes.isEmpty()) return
             ws.sendMediaChunk(jpegBytes)
         }
+
+        private fun isVisualInputActive(): Boolean =
+            com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value ||
+                com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value
 
         fun stopScreenCapture() {
             com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().stopCapture()
             activeInstance?.demoteFromMediaProjection()
+        }
+
+        fun startCameraCapture(context: Context, useFrontCamera: Boolean = false): Boolean {
+            val instance = activeInstance ?: return false
+            if (!liveWebSocketReady(instance)) return false
+
+            val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+            cameraManager.onStartedListener = {
+                activeInstance?.applyForegroundServiceTypes()
+            }
+            cameraManager.onStoppedListener = {
+                activeInstance?.applyForegroundServiceTypes()
+            }
+            val started = cameraManager.startCapture(context, useFrontCamera) { jpegBytes ->
+                val frameInstance = activeInstance ?: return@startCapture
+                if (frameInstance.canSendVideoFrame()) {
+                    frameInstance.liveWebSocket?.sendMediaChunk(jpegBytes)
+                }
+            }
+            if (started) {
+                instance.applyForegroundServiceTypes()
+            }
+            return started
+        }
+
+        fun stopCameraCapture() {
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
+            activeInstance?.applyForegroundServiceTypes()
         }
 
         /** True while a foreground instance of this service exists in any mode. */
