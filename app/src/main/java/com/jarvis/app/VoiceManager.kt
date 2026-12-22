@@ -17,14 +17,21 @@ class VoiceManager(context: Context) {
                 val result = tts?.setLanguage(Locale.US)
                 isReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
                 if (isReady) {
-                    // Make voice more human-like
-                    tts?.setSpeechRate(0.9f)
-                    tts?.setPitch(1.0f)
+                    // Default Jarvis voice tone for all local TTS output.
+                    tts?.setSpeechRate(0.92f)
+                    tts?.setPitch(0.86f)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        val voices = tts?.voices
-                        voices?.firstOrNull { it.name.contains("en-us") && !it.name.contains("network") }?.let {
-                            tts?.voice = it
+                        val preferred = tts?.voices?.firstOrNull { voice ->
+                            !voice.isNetworkConnectionRequired &&
+                                voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true) &&
+                                (voice.name.contains("male", ignoreCase = true) ||
+                                    voice.name.contains("en-gb", ignoreCase = true) ||
+                                    voice.name.contains("en-us", ignoreCase = true))
+                        } ?: tts?.voices?.firstOrNull { voice ->
+                            !voice.isNetworkConnectionRequired &&
+                                voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true)
                         }
+                        preferred?.let { tts?.voice = it }
                     }
                 }
             }

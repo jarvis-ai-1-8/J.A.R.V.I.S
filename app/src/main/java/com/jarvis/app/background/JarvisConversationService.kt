@@ -696,10 +696,33 @@ class JarvisConversationService : Service() {
     }
 
     private fun applyTtsLanguage() {
-        val result = tts?.setLanguage(ttsLocaleFor(preferences.language))
+        val engine = tts ?: return
+        val result = engine.setLanguage(ttsLocaleFor(preferences.language))
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
             Log.w("JarvisService", "Requested TTS language is unavailable; falling back to US English")
-            tts?.setLanguage(Locale.US)
+            engine.setLanguage(Locale.US)
+        }
+        // Default Jarvis voice tone for all local TTS output.
+        engine.setSpeechRate(0.92f)
+        engine.setPitch(0.86f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                val preferred = engine.voices?.firstOrNull { voice ->
+                    !voice.isNetworkConnectionRequired &&
+                        voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true) &&
+                        (voice.name.contains("male", ignoreCase = true) ||
+                            voice.name.contains("en-gb", ignoreCase = true) ||
+                            voice.name.contains("en-us", ignoreCase = true))
+                } ?: engine.voices?.firstOrNull { voice ->
+                    !voice.isNetworkConnectionRequired &&
+                        voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true)
+                }
+                if (preferred != null) {
+                    engine.voice = preferred
+                }
+            } catch (_: Exception) {
+                // Keep engine default voice if voice selection is unavailable.
+            }
         }
     }
 

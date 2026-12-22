@@ -46,7 +46,7 @@ object GeminiConstants {
         "Urdu"
     )
 
-    const val DEFAULT_VOICE = "Puck"
+    const val DEFAULT_VOICE = "Charon"
 
     val SUPPORTED_VOICES = listOf(
         "Aoede",
