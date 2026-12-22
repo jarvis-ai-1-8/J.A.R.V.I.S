@@ -68,6 +68,37 @@ on-device automation for phone, WhatsApp, YouTube and smart-home actions.
 
 The debug APK is written to `app/build/outputs/apk/debug/`.
 
+### Release signing certificate pin
+
+Release builds verify at runtime that the installed APK is signed by the pinned
+release certificate. The build fails if the pin is missing or malformed instead
+of silently shipping a release whose foreground service refuses to start.
+
+Pin the certificate with a Gradle property or environment variable **before**
+building a release. Read the SHA-256 fingerprint from your own release keystore
+(never commit keystores or passwords):
+
+```bash
+keytool -list -v -keystore /path/to/release.keystore -alias jarvis | grep SHA256
+./gradlew assembleRelease \
+  -Pjarvis.releaseCertSha256="AA:BB:...:FF"
+# or: export JARVIS_RELEASE_CERT_SHA256="AA:BB:...:FF"
+```
+
+Colons and lowercase hex are normalized automatically; multiple pins may be
+separated by commas, semicolons or newlines. To also verify that a configured
+release keystore matches the pin during the build, provide:
+
+- `jarvis.releaseStoreFile` / `JARVIS_RELEASE_STORE_FILE`
+- `jarvis.releaseStorePassword` / `JARVIS_RELEASE_STORE_PASSWORD`
+- `jarvis.releaseKeyAlias` / `JARVIS_RELEASE_KEY_ALIAS`
+- `jarvis.releaseKeyPassword` / `JARVIS_RELEASE_KEY_PASSWORD` (optional if the
+  key uses the same password as the keystore)
+
+Use `./gradlew validateReleaseCertificatePin -Pjarvis.releaseCertSha256=...`
+to run the check on its own. Keep these values in your local environment or
+user-level `~/.gradle/gradle.properties`, not in the repository.
+
 ### First run
 1. Install and open the app. Grant core permissions (microphone, notifications, overlay,
    location, contacts/SMS/call as needed) from the in-app **System Permissions** screen.

@@ -17,32 +17,9 @@ class ChatRepository(private val preferences: AppPreferences) {
 
     @Synchronized
     fun addTurn(userText: String, jarvisText: String) {
-        val cleanUser = userText.trim()
-        val cleanJarvis = jarvisText.trim()
-
-        if (cleanUser.isEmpty() && cleanJarvis.isEmpty()) return
-
-        val currentList = _turns.value.toMutableList()
-
-        if (currentList.isNotEmpty()) {
-            val last = currentList.last()
-            if (last.userTranscript == cleanUser && last.jarvisResponse == cleanJarvis) {
-                return
-            }
-        }
-
-        val newTurn = ChatTurn(
-            userTranscript = cleanUser.ifEmpty { "(Audio query)" },
-            jarvisResponse = cleanJarvis.ifEmpty { "(Audio response)" }
-        )
-
-        currentList.add(newTurn)
-        if (currentList.size > 100) {
-            currentList.removeAt(0)
-        }
-
-        _turns.value = currentList
-        preferences.saveChatHistory(currentList)
+        val updated = ChatHistory.appendTurn(_turns.value, userText, jarvisText) ?: return
+        _turns.value = updated
+        preferences.saveChatHistory(updated)
     }
 
     @Synchronized

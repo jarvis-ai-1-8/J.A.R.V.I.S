@@ -96,6 +96,8 @@ data class JarvisLiveError(
  */
 class JarvisConversationService : Service() {
 
+    enum class TextMessageResult { SENT, QUEUED, REJECTED }
+
     companion object {
         const val ACTION_START_CONVERSATION = "com.jarvis.app.START_CONVERSATION"
         const val ACTION_STOP_ALL = "com.jarvis.app.STOP_ALL"
@@ -107,6 +109,7 @@ class JarvisConversationService : Service() {
         private const val STANDBY_COOLDOWN_MS = 2500L
 
         @Volatile private var activeInstance: JarvisConversationService? = null
+        private val pendingTextMessages = PendingTextMessageQueue()
 
         private val _isSessionOn = MutableStateFlow(false)
         val isSessionOn: StateFlow<Boolean> = _isSessionOn.asStateFlow()
@@ -257,18 +260,25 @@ class JarvisConversationService : Service() {
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
 
-        fun sendTextMessage(text: String) {
-            val instance = activeInstance ?: return
-            val localFamilyAnswer = com.jarvis.app.util.FamilyKnowledge.answer(text)
-            if (localFamilyAnswer != null) {
-                instance.speakWithTts(localFamilyAnswer, "family_local_${System.currentTimeMillis()}")
-                JarvisApp.instance.chatRepository.addTurn(text, localFamilyAnswer)
-                return
+        /**
+         * Queues or sends a typed chat message. Returns SENT when it was handed to
+         * an already-live WebSocket or answered locally, QUEUED while the
+         * service/session/setup is still starting (flushed automatically on LIVE),
+         * or REJECTED if blank/full.
+         */
+        fun sendTextMessage(text: String): TextMessageResult {
+            val clean = text.trim()
+            if (clean.isEmpty()) return TextMessageResult.REJECTED
+            if (!pendingTextMessages.enqueue(clean)) return TextMessageResult.REJECTED
+
+            val delivered = activeInstance?.let { instance ->
+                if (_isSessionOn.value) instance.flushNextPendingTypedMessage() else false
+            } == true
+            return if (delivered && pendingTextMessages.isEmpty()) {
+                TextMessageResult.SENT
+            } else {
+                TextMessageResult.QUEUED
             }
-            instance.isWakeAuthorizedForCurrentTurn = true
-            instance.allowFirstTurnWithoutWakeWord = true
-            instance.liveWebSocket?.sendClientContent(text)
-            JarvisApp.instance.chatRepository.addTurn(text, "")
         }
 
         fun cancelActiveTaskFromOverlay() {
@@ -291,6 +301,9 @@ class JarvisConversationService : Service() {
     private var inactivityJob: Job? = null
     private val currentTurnAssistantText = StringBuilder()
     private val currentTurnUserText = StringBuilder()
+    private val typedDeliveryLock = Any()
+    @Volatile
+    private var typedTurnInFlight = false
     private var lastUserSpeechDetectedTime = 0L
     private var lastPlaybackEndTime = 0L
     private var hasSpeechInCurrentUtterance = false
@@ -935,10 +948,14 @@ class JarvisConversationService : Service() {
                     model = preferences.aiModel,
                     voiceName = preferences.voice,
                     systemPrompt = systemPrompt,
+                    customEndpoint = preferences.customEndpoint,
                     listener = object : GeminiLiveWebSocket.Listener {
                         override fun onConnectionStateChanged(status: String) {
                             _connectionStatus.value = status
                             updateNotification()
+                            if (status != "LIVE") {
+                                synchronized(typedDeliveryLock) { typedTurnInFlight = false }
+                            }
                             if (status == "LIVE") {
                                 _liveError.value = null
                                 // Flush any speech chunks captured during the connection handshake
@@ -973,6 +990,9 @@ class JarvisConversationService : Service() {
                                     isWakeAuthorizedForCurrentTurn = true
                                     liveWebSocket?.sendClientContent(wakeCommand)
                                 }
+                                // Typed messages queued before the service/socket was ready
+                                // are delivered only after the setupComplete handshake.
+                                flushNextPendingTypedMessage()
                             }
                         }
 
@@ -1412,6 +1432,12 @@ class JarvisConversationService : Service() {
                                     )
                                     serviceScope.launch { _events.emit("The task is blocked because it did not reach a verified result within the automatic recovery limit.") }
                                 }
+                            }
+                            // Text-only typed replies produce no audio playback callback,
+                            // so finalize their turn here to record history and release
+                            // the next queued typed message.
+                            if (typedTurnInFlight && audioPlayer?.isPlaying() != true) {
+                                finalizeTurn()
                             }
                         }
 
@@ -3614,6 +3640,71 @@ class JarvisConversationService : Service() {
         }
     }
 
+    private enum class TypedDeliveryResult { NOT_READY, LOCAL, WEBSOCKET }
+
+    /**
+     * Delivers pending typed messages when the session and socket are ready.
+     * Local (on-device) answers can drain in sequence, but at most one WebSocket
+     * message is sent until the current typed turn finalizes so history and
+     * WebSocket turns stay one-to-one. Messages stay queued until the
+     * setupComplete handshake marks the WebSocket LIVE.
+     */
+    private fun flushNextPendingTypedMessage(): Boolean {
+        synchronized(typedDeliveryLock) {
+            var deliveredAny = false
+            while (_isSessionOn.value && !typedTurnInFlight) {
+                val next = pendingTextMessages.peek() ?: break
+                when (tryDeliverTypedMessageLocked(next)) {
+                    TypedDeliveryResult.NOT_READY -> break
+                    TypedDeliveryResult.LOCAL -> {
+                        pendingTextMessages.poll()
+                        deliveredAny = true
+                    }
+                    TypedDeliveryResult.WEBSOCKET -> {
+                        pendingTextMessages.poll()
+                        deliveredAny = true
+                        break
+                    }
+                }
+            }
+            return deliveredAny
+        }
+    }
+
+    private fun tryDeliverTypedMessageLocked(text: String): TypedDeliveryResult {
+        val localFamilyAnswer = com.jarvis.app.util.FamilyKnowledge.answer(text)
+        if (localFamilyAnswer != null) {
+            isWakeAuthorizedForCurrentTurn = true
+            allowFirstTurnWithoutWakeWord = true
+            speakWithTts(localFamilyAnswer, "family_local_${System.currentTimeMillis()}")
+            JarvisApp.instance.chatRepository.addTurn(text, localFamilyAnswer)
+            return TypedDeliveryResult.LOCAL
+        }
+
+        val ws = liveWebSocket ?: return TypedDeliveryResult.NOT_READY
+        if (!ws.isSessionReady()) return TypedDeliveryResult.NOT_READY
+
+        val now = System.currentTimeMillis()
+        typedTurnInFlight = true
+        isWakeAuthorizedForCurrentTurn = true
+        allowFirstTurnWithoutWakeWord = true
+        // Typing requires access to the unlocked device, so it is an explicit owner action.
+        isCurrentTurnOwnerVoiceVerified = true
+        lastOwnerVerifiedTimestamp = now
+        currentTurnAssistantText.clear()
+        currentTurnUserText.clear()
+        currentTurnUserText.append(text)
+        _liveUserTranscript.value = text
+        _liveAssistantResponse.value = ""
+        if (!ws.sendClientContent(text)) {
+            typedTurnInFlight = false
+            currentTurnUserText.clear()
+            _liveUserTranscript.value = ""
+            return TypedDeliveryResult.NOT_READY
+        }
+        return TypedDeliveryResult.WEBSOCKET
+    }
+
     private fun finalizeTurn() {
         val rawReply = currentTurnAssistantText.toString().trim()
         val reply = rawReply.replace(Regex("\\s+"), " ")
@@ -3657,6 +3748,8 @@ class JarvisConversationService : Service() {
         pendingWakeCommand = null
         pendingToolCalls.clear()
         synchronized(currentUtteranceAudioStream) { currentUtteranceAudioStream.reset() }
+        synchronized(typedDeliveryLock) { typedTurnInFlight = false }
+        flushNextPendingTypedMessage()
     }
 
     private fun stopActiveConversation() {

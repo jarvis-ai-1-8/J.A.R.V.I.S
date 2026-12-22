@@ -93,12 +93,30 @@ class ChatFragment : Fragment() {
         val text = binding.etMessageInput.text?.toString()?.trim() ?: ""
         if (text.isBlank()) return
 
-        if (!JarvisConversationService.isServiceRunning()) {
+        if (!JarvisConversationService.isSessionOn.value) {
             (activity as? MainActivity)?.handleMicOrOrbClick()
         }
 
-        JarvisConversationService.sendTextMessage(text)
-        binding.etMessageInput.text?.clear()
+        when (JarvisConversationService.sendTextMessage(text)) {
+            JarvisConversationService.TextMessageResult.SENT -> {
+                binding.etMessageInput.text?.clear()
+            }
+            JarvisConversationService.TextMessageResult.QUEUED -> {
+                binding.etMessageInput.text?.clear()
+                Toast.makeText(
+                    requireContext(),
+                    "Message queued — it will send as soon as Jarvis is live.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            JarvisConversationService.TextMessageResult.REJECTED -> {
+                Toast.makeText(
+                    requireContext(),
+                    "Message queue is full. Please wait for Jarvis to connect and try again.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private fun observeChatTurns() {

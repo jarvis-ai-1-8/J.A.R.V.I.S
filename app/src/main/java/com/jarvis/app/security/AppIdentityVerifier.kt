@@ -25,13 +25,10 @@ object AppIdentityVerifier {
 
     fun isTrustedRelease(context: Context): Boolean {
         if (BuildConfig.DEBUG) return true
-        val expected = BuildConfig.PINNED_RELEASE_CERT_SHA256
-            .split(',', ';', '\n')
-            .map { it.filter(Char::isLetterOrDigit).uppercase() }
-            .filter { it.length == 64 }
-            .toSet()
-        if (expected.isEmpty()) return false
-        return currentSignerSha256(context).any { it in expected }
+        return isSignerTrusted(
+            signerSha256 = currentSignerSha256(context),
+            pinnedSha256Raw = BuildConfig.PINNED_RELEASE_CERT_SHA256
+        )
     }
 
     fun report(context: Context): String {

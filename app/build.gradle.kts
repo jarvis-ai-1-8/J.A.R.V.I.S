@@ -1,7 +1,82 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("kotlin-kapt")
+}
+
+fun propOrEnv(name: String, envName: String): String? =
+    (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envName)?.takeIf { it.isNotBlank() }
+
+val releaseCertSha256Raw = propOrEnv("jarvis.releaseCertSha256", "JARVIS_RELEASE_CERT_SHA256").orEmpty()
+val releaseCertSha256Pins = releaseCertSha256Raw
+    .split(',', ';', '\n', '\r')
+    .map { it.filter(Char::isLetterOrDigit).uppercase() }
+    .filter { it.isNotEmpty() }
+val normalizedReleaseCertSha256 = releaseCertSha256Pins.joinToString(",")
+
+if (releaseCertSha256Raw.isNotBlank() && (releaseCertSha256Pins.isEmpty() || releaseCertSha256Pins.any { pin ->
+        pin.length != 64 || pin.any { it !in '0'..'9' && it !in 'A'..'F' }
+    })) {
+    throw org.gradle.api.GradleException(
+        "Invalid jarvis.releaseCertSha256 / JARVIS_RELEASE_CERT_SHA256: expected a 64-character hex SHA-256 fingerprint (colons/spaces allowed)."
+    )
+}
+
+val releaseStoreFile = propOrEnv("jarvis.releaseStoreFile", "JARVIS_RELEASE_STORE_FILE")
+val releaseStorePassword = propOrEnv("jarvis.releaseStorePassword", "JARVIS_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = propOrEnv("jarvis.releaseKeyAlias", "JARVIS_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = propOrEnv("jarvis.releaseKeyPassword", "JARVIS_RELEASE_KEY_PASSWORD")
+
+val validateReleaseCertificatePin = tasks.register("validateReleaseCertificatePin") {
+    group = "verification"
+    description = "Requires a configured release certificate pin for release builds and verifies a configured release keystore matches it."
+    doLast {
+        if (releaseCertSha256Pins.isEmpty()) {
+            throw org.gradle.api.GradleException(
+                "Release builds require a pinned signing certificate. Set -Pjarvis.releaseCertSha256=<SHA-256> " +
+                    "or JARVIS_RELEASE_CERT_SHA256 (read it from keytool -list -v -keystore <release.keystore> -alias <alias>)."
+            )
+        }
+        val storePath = releaseStoreFile
+        if (!storePath.isNullOrBlank()) {
+            val storeFile = file(storePath)
+            if (!storeFile.isFile) {
+                throw org.gradle.api.GradleException("Release keystore not found: $storePath")
+            }
+            val alias = releaseKeyAlias
+                ?: throw org.gradle.api.GradleException("jarvis.releaseKeyAlias / JARVIS_RELEASE_KEY_ALIAS is required when a release keystore is configured.")
+            val storePassword = releaseStorePassword
+                ?: throw org.gradle.api.GradleException("jarvis.releaseStorePassword / JARVIS_RELEASE_STORE_PASSWORD is required when a release keystore is configured.")
+            val keyPassword = releaseKeyPassword ?: storePassword
+            val keyStore = KeyStore.getInstance(KeyStore.getDefaultType())
+            storeFile.inputStream().use { input -> keyStore.load(input, storePassword.toCharArray()) }
+            val cert = keyStore.getCertificate(alias)
+                ?: throw org.gradle.api.GradleException("Release key alias '$alias' was not found in the configured keystore.")
+            val sha256 = MessageDigest.getInstance("SHA-256")
+                .digest(cert.encoded)
+                .joinToString("") { "%02X".format(it) }
+            if (sha256 !in releaseCertSha256Pins) {
+                throw org.gradle.api.GradleException(
+                    "Configured release keystore certificate SHA-256 ($sha256) does not match the pinned release certificate."
+                )
+            }
+            try {
+                keyStore.getKey(alias, keyPassword.toCharArray())
+            } catch (e: Exception) {
+                throw org.gradle.api.GradleException("Could not unlock release key '$alias' with the configured key password.", e)
+            }
+        }
+    }
+}
+
+tasks.matching {
+    it.name == "preReleaseBuild" || it.name == "packageRelease" || it.name == "bundleRelease"
+}.configureEach {
+    dependsOn(validateReleaseCertificatePin)
 }
 
 android {
@@ -21,7 +96,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "PINNED_RELEASE_CERT_SHA256", "\"\"")
+        buildConfigField("String", "PINNED_RELEASE_CERT_SHA256", "\"$normalizedReleaseCertSha256\"")
         buildConfigField("String", "VERIFICATION_ENDPOINT", "\"\"")
         buildConfigField("String", "DEVELOPER_NAME", "\"Balaram Reddy\"")
         buildConfigField("String", "COPYRIGHT_OWNER", "\"Balaram Reddy\"")

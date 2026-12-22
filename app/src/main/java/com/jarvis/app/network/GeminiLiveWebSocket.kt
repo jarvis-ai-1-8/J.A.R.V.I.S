@@ -17,7 +17,8 @@ class GeminiLiveWebSocket(
     private val model: String,
     private val voiceName: String,
     private val systemPrompt: String,
-    private val listener: Listener
+    private val listener: Listener,
+    private val customEndpoint: String = ""
 ) {
     interface Listener {
         fun onConnectionStateChanged(status: String)
@@ -78,7 +79,7 @@ class GeminiLiveWebSocket(
         listener.onConnectionStateChanged("CONNECTING...")
 
         try {
-            val url = "${GeminiConstants.WS_BASE_URL}?key=$apiKey"
+            val url = LiveEndpoint.buildWebSocketUrl(customEndpoint, apiKey)
             val request = Request.Builder()
                 .url(url)
                 .build()
@@ -1184,10 +1185,11 @@ class GeminiLiveWebSocket(
 
     /**
      * Sends a text prompt to Gemini Live using the client_content turn protocol.
+     * Returns false when the socket is not ready or the send was rejected.
      */
-    fun sendClientContent(text: String) {
-        if (!isConnected.get() || !isSetupComplete.get() || text.isBlank()) return
-        try {
+    fun sendClientContent(text: String): Boolean {
+        if (!isConnected.get() || !isSetupComplete.get() || text.isBlank()) return false
+        return try {
             val msg = JSONObject().apply {
                 put("client_content", JSONObject().apply {
                     put("turns", JSONArray().put(JSONObject().apply {
@@ -1199,10 +1201,16 @@ class GeminiLiveWebSocket(
                     put("turn_complete", true)
                 })
             }
-            webSocket?.send(msg.toString())
-            Log.d(TAG, "Sent client_content: $text")
+            val sent = webSocket?.send(msg.toString()) ?: false
+            if (sent) {
+                Log.d(TAG, "Sent client_content: $text")
+            } else {
+                Log.w(TAG, "client_content was not sent (socket unavailable)")
+            }
+            sent
         } catch (e: Exception) {
             Log.e(TAG, "sendClientContent failed: ${e.message}", e)
+            false
         }
     }
 
