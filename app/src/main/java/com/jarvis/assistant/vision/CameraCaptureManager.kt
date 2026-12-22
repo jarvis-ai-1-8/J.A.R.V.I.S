@@ -96,6 +96,8 @@ class CameraCaptureManager private constructor() {
     private val _hasReceivedFrame = MutableStateFlow(false)
     val hasReceivedFrame: StateFlow<Boolean> = _hasReceivedFrame.asStateFlow()
 
+    fun isActiveOrStarting(): Boolean = _isCapturing.value || starting.get()
+
     fun hasCameraPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED

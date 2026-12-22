@@ -230,9 +230,7 @@ class JarvisConversationService : Service() {
                     frameInstance.liveWebSocket?.sendMediaChunk(jpegBytes)
                 }
             }
-            if (started) {
-                instance.ensureMicrophoneForegroundService()
-            }
+            instance.ensureMicrophoneForegroundService()
             return started
         }
 
@@ -635,7 +633,7 @@ class JarvisConversationService : Service() {
             types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isActiveOrStarting()) {
             types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
         return types
