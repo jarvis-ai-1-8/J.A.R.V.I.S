@@ -61,6 +61,34 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /**
+     * Bluetooth runtime permissions that must be requested on Android 12+ (API 31+).
+     * Android 11 and lower grant BLUETOOTH / BLUETOOTH_ADMIN at install time and have
+     * no runtime Bluetooth prompt.
+     */
+    fun requiredBluetoothRuntimePermissions(apiLevel: Int = Build.VERSION.SDK_INT): List<String> =
+        if (apiLevel >= Build.VERSION_CODES.S) {
+            listOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN
+            )
+        } else {
+            emptyList()
+        }
+
+    fun hasBluetoothPermission(context: Context): Boolean {
+        val runtimePermissions = requiredBluetoothRuntimePermissions()
+        return if (runtimePermissions.isNotEmpty()) {
+            runtimePermissions.all { hasPermission(context, it) }
+        } else {
+            hasPermission(context, Manifest.permission.BLUETOOTH) &&
+                hasPermission(context, Manifest.permission.BLUETOOTH_ADMIN)
+        }
+    }
+
+    private fun hasPermission(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
     fun hasWriteSettingsPermission(context: Context): Boolean {
         return Settings.System.canWrite(context)
     }

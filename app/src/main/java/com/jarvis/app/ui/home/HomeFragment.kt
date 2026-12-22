@@ -10,11 +10,14 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -127,6 +130,12 @@ class HomeFragment : Fragment() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupOrbWebView() {
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler(
+                "/assets/",
+                WebViewAssetLoader.AssetsPathHandler(requireContext().applicationContext)
+            )
+            .build()
         binding.orbWebView.apply {
             setBackgroundColor(Color.TRANSPARENT)
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -134,16 +143,21 @@ class HomeFragment : Fragment() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                allowFileAccess = true
-                allowContentAccess = true
+                allowFileAccess = false
+                allowContentAccess = false
                 @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = true
+                allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = true
+                allowUniversalAccessFromFileURLs = false
                 cacheMode = WebSettings.LOAD_DEFAULT
             }
 
-            webViewClient = object : WebViewClient() {
+            webViewClient = object : WebViewClientCompat() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     isPageLoaded = true
@@ -181,7 +195,7 @@ class HomeFragment : Fragment() {
                 v.onTouchEvent(event)
             }
 
-            loadUrl("file:///android_asset/orb.html?embedded=1")
+            loadUrl("https://appassets.androidplatform.net/assets/orb.html?embedded=1")
         }
     }
 
@@ -627,6 +641,11 @@ class HomeFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        _binding?.orbWebView?.let { webView ->
+            webView.stopLoading()
+            webView.onPause()
+            webView.destroy()
+        }
         _binding = null
     }
 }

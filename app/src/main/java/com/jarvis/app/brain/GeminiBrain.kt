@@ -23,13 +23,17 @@ interface Brain {
 }
 
 class GeminiBrain(private val context: Context) : Brain {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
+    companion object {
+        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val client = sharedClient
     private val gson = Gson()
-    private val prefs = AppPreferences(context)
+    private val prefs = AppPreferences(context.applicationContext)
 
     override suspend fun think(query: String, systemPrompt: String): BrainResponse = withContext(Dispatchers.IO) {
         val apiKey = prefs.apiKey.trim()
@@ -37,8 +41,8 @@ class GeminiBrain(private val context: Context) : Brain {
             return@withContext BrainResponse(answer = "Gemini API key not set. Please add it in Settings.", confidence = 0.0f)
         }
 
-        val model = prefs.aiModel.ifBlank { "gemini-2.5-flash" }
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val model = prefs.aiModel
+        val url = GeminiGenerateContentEndpoint.buildGenerateContentUrl(model, apiKey)
 
         val contents = JsonArray()
         val contentObj = JsonObject()
@@ -72,24 +76,28 @@ class GeminiBrain(private val context: Context) : Brain {
         val request = Request.Builder().url(url).post(requestBody).build()
 
         try {
-            val response = client.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
-            if (!response.isSuccessful) {
-                return@withContext BrainResponse(answer = "Error: ${response.code} ${response.message}", confidence = 0.0f)
+            client.newCall(request).execute().use { response ->
+                val responseBody = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    BrainResponse(answer = "Error: ${response.code} ${response.message}", confidence = 0.0f)
+                } else {
+                    val json = gson.fromJson(responseBody, JsonObject::class.java)
+                    val candidates = json?.getAsJsonArray("candidates")
+                    if (candidates == null || candidates.size() == 0) {
+                        BrainResponse(answer = "No response from Gemini.", confidence = 0.0f)
+                    } else {
+                        val candidate = candidates[0].asJsonObject
+                        val content = candidate.getAsJsonObject("content")
+                        val partsArr = content?.getAsJsonArray("parts")
+                        val text = if (partsArr != null && partsArr.size() > 0) {
+                            partsArr[0].asJsonObject.get("text")?.asString ?: ""
+                        } else {
+                            ""
+                        }
+                        BrainResponse(answer = text.ifBlank { "Empty response." }, confidence = 0.95f)
+                    }
+                }
             }
-
-            val json = gson.fromJson(responseBody, JsonObject::class.java)
-            val candidates = json.getAsJsonArray("candidates")
-            if (candidates == null || candidates.size() == 0) {
-                return@withContext BrainResponse(answer = "No response from Gemini.", confidence = 0.0f)
-            }
-            val candidate = candidates[0].asJsonObject
-            val content = candidate.getAsJsonObject("content")
-            val partsArr = content?.getAsJsonArray("parts")
-            val text = if (partsArr != null && partsArr.size() > 0) {
-                partsArr[0].asJsonObject.get("text")?.asString ?: ""
-            } else ""
-            BrainResponse(answer = text.ifBlank { "Empty response." }, confidence = 0.95f)
         } catch (e: Exception) {
             BrainResponse(answer = "Brain error: ${e.message}", confidence = 0.0f)
         }

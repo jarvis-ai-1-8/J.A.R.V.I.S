@@ -73,6 +73,11 @@ class TaskProgressOverlay(private val context: Context) {
             domStorageEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
             allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
         }
         webViewClient = object : WebViewClientCompat() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

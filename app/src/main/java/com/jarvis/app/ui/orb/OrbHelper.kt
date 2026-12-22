@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
 import com.jarvis.app.data.model.ChatTurn
 import com.jarvis.app.data.model.ConversationState
 import org.json.JSONArray
@@ -36,6 +39,13 @@ class OrbHelper(
     private var pendingTurns: List<ChatTurn>? = null
     private var pendingScreenShare: Boolean? = null
 
+    private val assetLoader = WebViewAssetLoader.Builder()
+        .addPathHandler(
+            "/assets/",
+            WebViewAssetLoader.AssetsPathHandler(webView.context.applicationContext)
+        )
+        .build()
+
     @SuppressLint("SetJavaScriptEnabled")
     fun setup() {
         webView.setBackgroundColor(Color.TRANSPARENT)
@@ -44,12 +54,12 @@ class OrbHelper(
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.allowFileAccess = true
-        settings.allowContentAccess = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         @Suppress("DEPRECATION")
-        settings.allowFileAccessFromFileURLs = true
+        settings.allowFileAccessFromFileURLs = false
         @Suppress("DEPRECATION")
-        settings.allowUniversalAccessFromFileURLs = true
+        settings.allowUniversalAccessFromFileURLs = false
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -87,7 +97,12 @@ class OrbHelper(
             }
         }, "JarvisBridge")
 
-        webView.webViewClient = object : WebViewClient() {
+        webView.webViewClient = object : WebViewClientCompat() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isLoaded = true
@@ -118,7 +133,7 @@ class OrbHelper(
             }
         }
 
-        webView.loadUrl("file:///android_asset/hud/index.html")
+        webView.loadUrl("https://appassets.androidplatform.net/assets/hud/index.html")
     }
 
     fun updateState(state: ConversationState, audioLevel: Float = 0f) {

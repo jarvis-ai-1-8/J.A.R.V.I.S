@@ -43,7 +43,7 @@ class PermissionActivity : AppCompatActivity() {
     private val contactsLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { updatePermissionStates() }
     private val callLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { updatePermissionStates() }
     private val cameraLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { updatePermissionStates() }
-    private val bluetoothLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { updatePermissionStates() }
+    private val bluetoothLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { updatePermissionStates() }
     private val extraStatus = mutableMapOf<String, TextView>()
     private val extraButtons = mutableMapOf<String, Button>()
 
@@ -125,7 +125,7 @@ class PermissionActivity : AppCompatActivity() {
         updateExtraPermission("contacts", PermissionHelper.hasContactsPermission(this))
         updateExtraPermission("phone", hasPermission(Manifest.permission.CALL_PHONE))
         updateExtraPermission("camera", hasPermission(Manifest.permission.CAMERA))
-        updateExtraPermission("bluetooth", Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasPermission(Manifest.permission.BLUETOOTH_CONNECT))
+        updateExtraPermission("bluetooth", PermissionHelper.hasBluetoothPermission(this))
         updateExtraPermission("battery", PermissionHelper.hasBatteryOptimizationPermission(this))
         updateExtraPermission("brightness", PermissionHelper.hasWriteSettingsPermission(this))
 
@@ -171,8 +171,8 @@ class PermissionActivity : AppCompatActivity() {
         listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.CAMERA).forEach {
             if (!hasPermission(it)) missing.add(it)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
-            missing.add(Manifest.permission.BLUETOOTH_CONNECT)
+        PermissionHelper.requiredBluetoothRuntimePermissions().forEach {
+            if (!hasPermission(it)) missing.add(it)
         }
 
         if (missing.isNotEmpty()) {
@@ -181,6 +181,17 @@ class PermissionActivity : AppCompatActivity() {
             PermissionHelper.openAccessibilitySettings(this)
         } else if (!PermissionHelper.hasOverlayPermission(this)) {
             PermissionHelper.requestOverlayPermission(this)
+        }
+    }
+
+    private fun requestBluetoothPermissions() {
+        val runtimePermissions = PermissionHelper.requiredBluetoothRuntimePermissions()
+        val missing = runtimePermissions.filterNot { hasPermission(it) }
+        if (missing.isNotEmpty()) {
+            bluetoothLauncher.launch(missing.toTypedArray())
+        } else {
+            // Already granted, or runtime permissions do not exist on this Android version.
+            PermissionHelper.openAppSettings(this)
         }
     }
 
@@ -237,7 +248,7 @@ class PermissionActivity : AppCompatActivity() {
             if (!hasPermission(Manifest.permission.CAMERA)) cameraLauncher.launch(Manifest.permission.CAMERA) else PermissionHelper.openAppSettings(this)
         }
         card("bluetooth", "Nearby Bluetooth devices", "Optional: allows JARVIS to detect and route audio to a connected headset.", com.jarvis.app.R.drawable.ic_settings_plug) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) else PermissionHelper.openAppSettings(this)
+            requestBluetoothPermissions()
         }
         card("battery", "Background battery access", "Recommended on Vivo devices so voice service and overlay can stay active in the background.", com.jarvis.app.R.drawable.ic_settings_silent) {
             PermissionHelper.requestBatteryOptimization(this)

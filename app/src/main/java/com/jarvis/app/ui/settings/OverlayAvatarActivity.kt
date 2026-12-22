@@ -72,6 +72,11 @@ class OverlayAvatarActivity : AppCompatActivity() {
         avatarGallery.settings.javaScriptEnabled = true
         avatarGallery.settings.domStorageEnabled = true
         avatarGallery.settings.allowFileAccess = false
+        avatarGallery.settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        avatarGallery.settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        avatarGallery.settings.allowUniversalAccessFromFileURLs = false
         avatarGallery.addJavascriptInterface(AvatarPickerBridge(), "JarvisAvatarPicker")
         avatarGallery.webViewClient = object : WebViewClientCompat() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

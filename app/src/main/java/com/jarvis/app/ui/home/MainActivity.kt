@@ -35,10 +35,10 @@ import kotlinx.coroutines.launch
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        const val TAB_HOME = 0
-        const val TAB_CHAT = 1
-        const val TAB_SETTINGS = 2
-        const val TAB_UPDATES = 3
+        const val TAB_HOME = MainTabState.TAB_HOME
+        const val TAB_CHAT = MainTabState.TAB_CHAT
+        const val TAB_SETTINGS = MainTabState.TAB_SETTINGS
+        const val TAB_UPDATES = MainTabState.TAB_UPDATES
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -258,11 +258,21 @@ class MainActivity : AppCompatActivity() {
         setupBottomNavigation()
         setupBackPress()
         observeViewModel()
-        initAIBrain()
 
         if (savedInstanceState == null) {
             selectTab(TAB_HOME)
+        } else {
+            restoreSelectedTab(
+                MainTabState.restore(
+                    savedInstanceState.getInt(MainTabState.KEY_CURRENT_TAB, -1)
+                )
+            )
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(MainTabState.KEY_CURRENT_TAB, currentTab)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -288,18 +298,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun selectTab(tab: Int) {
-        if (currentTab == tab && tab != TAB_HOME) return
-        currentTab = tab
-        val fragment: Fragment = when (tab) {
-            TAB_CHAT -> chatFragment
-            TAB_SETTINGS -> settingsFragment
-            TAB_UPDATES -> updatesFragment
-            else -> homeFragment
-        }
+        val target = MainTabState.normalize(tab)
+        if (currentTab == target &&
+            supportFragmentManager.findFragmentById(R.id.fragmentContainer)?.tag == MainTabState.tag(target)) return
+        currentTab = target
         supportFragmentManager.beginTransaction()
-            .replace(R.id.fragmentContainer, fragment)
+            .replace(R.id.fragmentContainer, fragmentForTab(target), MainTabState.tag(target))
             .commitAllowingStateLoss()
+        updateBottomNav(target)
+    }
+
+    private fun restoreSelectedTab(tab: Int) {
+        currentTab = tab
+        val restored = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+        if (restored == null || restored.tag != MainTabState.tag(tab)) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, fragmentForTab(tab), MainTabState.tag(tab))
+                .commitAllowingStateLoss()
+        }
         updateBottomNav(tab)
+    }
+
+    private fun fragmentForTab(tab: Int): Fragment = when (tab) {
+        TAB_CHAT -> chatFragment
+        TAB_SETTINGS -> settingsFragment
+        TAB_UPDATES -> updatesFragment
+        else -> homeFragment
     }
 
     private fun updateBottomNav(selected: Int) {
@@ -497,17 +521,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-        }
-    }
-
-    private fun initAIBrain() {
-        try {
-            val brain = com.jarvis.app.brain.BrainManager(this)
-            brain.ask("JARVIS AI Brain Activated - Ready for queries") { response ->
-                android.util.Log.d("JARVIS_BRAIN", "Brain response: ${response.answer}")
-            }
-        } catch (e: Exception) {
-            android.util.Log.d("JARVIS_BRAIN", "Brain init skipped: ${e.message}")
         }
     }
 }

@@ -18,6 +18,13 @@ object GeminiConstants {
         MODEL_3_8_LIVE,
         MODEL_3_1_FLASH_AGENT
     )
+    /** Live WebSocket (BidiGenerateContent) model ids carry the "models/" prefix. */
+    val SUPPORTED_LIVE_MODELS: List<String> = SUPPORTED_MODELS
+
+    // REST generateContent uses bare model ids and is not compatible with Live-only ids.
+    const val MODEL_GENERATE_CONTENT_FLASH = "gemini-2.5-flash"
+    const val DEFAULT_GENERATE_CONTENT_MODEL = MODEL_GENERATE_CONTENT_FLASH
+    val SUPPORTED_GENERATE_CONTENT_MODELS = listOf(MODEL_GENERATE_CONTENT_FLASH)
 
     const val DEFAULT_LANGUAGE = "Auto"
 

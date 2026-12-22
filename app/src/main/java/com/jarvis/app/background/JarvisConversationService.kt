@@ -289,6 +289,10 @@ class JarvisConversationService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var fatalErrorShutdownPosted = false
+    private var fatalErrorShutdownGeneration = 0L
+    @Volatile private var isDestroyed = false
     private var taskProgressOverlay: com.jarvis.app.ui.agent.TaskProgressOverlay? = null
     private var taskProgressOverlayJob: Job? = null
     private var overlayPermissionWarningTaskId: String? = null
@@ -851,6 +855,7 @@ class JarvisConversationService : Service() {
 
     private fun beginActiveConversation(wakeTriggered: Boolean = false) {
         if (_isSessionOn.value) return
+        fatalErrorShutdownPosted = false
         com.jarvis.app.automation.agent.AgentTaskEngine.resetForSession()
         isAutonomousContinuationTurn = false
         synchronized(autonomousAudioLock) {
@@ -1444,7 +1449,7 @@ class JarvisConversationService : Service() {
                         override fun onError(message: String, isFatal: Boolean, errorCode: String?) {
                             Log.e("JarvisService", "GeminiLive onError: fatal=$isFatal, code=$errorCode, msg=$message")
                             updateNotification()
-                            serviceScope.launch { _events.emit(message) }
+                            _events.tryEmit(message)
                             when (errorCode) {
                                 "API_KEY_INVALID" -> {
                                     _liveError.value = JarvisLiveError(
@@ -1474,7 +1479,7 @@ class JarvisConversationService : Service() {
                                     if (isFatal) {
                                         _liveError.value = JarvisLiveError(
                                             title = "CONNECTION FAILED",
-                                            message = message,
+                                            message = message.ifBlank { "Gemini Live connection failed." },
                                             errorCode = errorCode ?: "FATAL_ERROR",
                                             actionText = "RETRY"
                                         )
@@ -1487,6 +1492,9 @@ class JarvisConversationService : Service() {
                                         )
                                     }
                                 }
+                            }
+                            if (isFatal) {
+                                scheduleFatalErrorShutdown()
                             }
                         }
 
@@ -4218,7 +4226,21 @@ class JarvisConversationService : Service() {
     // Lifecycle plumbing
     // ---------------------------------------------------------------------
 
+    private fun scheduleFatalErrorShutdown() {
+        if (fatalErrorShutdownPosted) return
+        fatalErrorShutdownPosted = true
+        val generation = ++fatalErrorShutdownGeneration
+        mainHandler.post {
+            if (!isDestroyed && generation == fatalErrorShutdownGeneration) {
+                pendingTextMessages.clear()
+                synchronized(typedDeliveryLock) { typedTurnInFlight = false }
+                fullStop()
+            }
+        }
+    }
+
     private fun fullStop() {
+        pendingTextMessages.clear()
         stopActiveConversation()
         exitStandbyListening()
         _isStandby.value = false
@@ -4254,6 +4276,9 @@ class JarvisConversationService : Service() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        pendingTextMessages.clear()
         taskProgressOverlayJob?.cancel()
         taskProgressOverlayJob = null
         taskProgressOverlay?.remove()

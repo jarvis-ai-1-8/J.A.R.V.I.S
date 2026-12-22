@@ -125,7 +125,7 @@ class ApiConnectionActivity : AppCompatActivity() {
             val startTime = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey"
+                    val url = com.jarvis.app.brain.GeminiGenerateContentEndpoint.buildModelsUrl(apiKey)
                     val request = Request.Builder().url(url).build()
                     testHttpClient.newCall(request).execute().use { response ->
                         val duration = System.currentTimeMillis() - startTime
