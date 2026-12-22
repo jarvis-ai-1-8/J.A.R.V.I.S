@@ -639,6 +639,20 @@ class PhoneControlManager(
             return openUrl(urlTarget)
         }
 
+        // In-app Jarvis camera
+        if (clean == "jarvis camera" || clean == "in app camera" || clean == "app camera" || clean == "open jarvis camera") {
+            return try {
+                ActivityLauncherHelper.startActivitySafely(
+                    context,
+                    Intent(context, com.jarvis.assistant.ui.camera.CameraActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                "Opening Jarvis camera."
+            } catch (e: Exception) {
+                "Failed to open Jarvis camera."
+            }
+        }
+
         // Special case: Camera
         if (clean == "camera" || clean == "cam" || clean == "open camera" || clean == "open cam") {
             val cameraIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
