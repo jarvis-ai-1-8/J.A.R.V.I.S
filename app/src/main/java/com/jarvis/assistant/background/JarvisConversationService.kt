@@ -224,8 +224,12 @@ class JarvisConversationService : Service() {
             if (!liveWebSocketReady(instance)) return false
 
             val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
-            cameraManager.onStartedListener = { }
-            cameraManager.onStoppedListener = { }
+            cameraManager.onStartedListener = {
+                activeInstance?.ensureMicrophoneForegroundService()
+            }
+            cameraManager.onStoppedListener = {
+                activeInstance?.ensureMicrophoneForegroundService()
+            }
             val started = cameraManager.startCapture(context, useFrontCamera) { jpegBytes ->
                 val frameInstance = activeInstance ?: return@startCapture
                 if (frameInstance.canSendVideoFrame()) {
@@ -238,6 +242,7 @@ class JarvisConversationService : Service() {
 
         fun stopCameraCapture() {
             com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
+            activeInstance?.ensureMicrophoneForegroundService()
         }
 
         /** True while a foreground instance of this service exists in any mode. */
@@ -627,6 +632,10 @@ class JarvisConversationService : Service() {
             com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
             combinedTypes = combinedTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+            combinedTypes = combinedTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             try {
@@ -650,9 +659,12 @@ class JarvisConversationService : Service() {
     fun elevateToMediaProjection(): Boolean {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val notification = buildNotification()
-            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            var types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                         android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
                         android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            if (com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+                types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service elevated to include MEDIA_PROJECTION")
@@ -668,8 +680,11 @@ class JarvisConversationService : Service() {
     fun demoteFromMediaProjection() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val notification = buildNotification()
-            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            var types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                         android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+                types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service demoted from MEDIA_PROJECTION")
