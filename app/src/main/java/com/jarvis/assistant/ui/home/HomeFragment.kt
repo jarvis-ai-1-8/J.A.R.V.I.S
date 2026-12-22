@@ -102,6 +102,10 @@ class HomeFragment : Fragment() {
             showLanguageDialog()
         }
 
+        binding.btnCameraQuick.setOnClickListener {
+            startActivity(Intent(requireContext(), com.jarvis.assistant.ui.camera.CameraActivity::class.java))
+        }
+
         // Weather Card Click -> Refresh or Request Permission
         binding.cardWeather.setOnClickListener {
             if (!PermissionHelper.hasLocationPermission(requireContext())) {
