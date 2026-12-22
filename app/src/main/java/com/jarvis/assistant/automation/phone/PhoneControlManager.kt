@@ -640,7 +640,7 @@ class PhoneControlManager(
         }
 
         // Special case: Camera
-        if (clean == "camera" || clean == "cam") {
+        if (clean == "camera" || clean == "cam" || clean == "open camera" || clean == "open cam") {
             val cameraIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -648,13 +648,53 @@ class PhoneControlManager(
                 ActivityLauncherHelper.startActivitySafely(context, cameraIntent)
                 "Opening Camera."
             } catch (e: Exception) {
-                // Try direct package
                 val pkg = resolveInstalledPackageByName("camera") ?: "com.android.camera"
                 context.packageManager.getLaunchIntentForPackage(pkg)?.let {
                     ActivityLauncherHelper.startActivitySafely(context, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     return "Opening Camera."
                 }
                 "Failed to open Camera."
+            }
+        }
+
+        // Take photo / selfie
+        if (clean == "take photo" || clean == "take a photo" || clean == "take picture" ||
+            clean == "take a picture" || clean == "click photo" || clean == "capture photo") {
+            val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                ActivityLauncherHelper.startActivitySafely(context, captureIntent)
+                "Opening camera to take a photo."
+            } catch (e: Exception) {
+                openApp("camera")
+            }
+        }
+
+        if (clean == "take selfie" || clean == "selfie" || clean == "front camera") {
+            val selfieIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            }
+            return try {
+                ActivityLauncherHelper.startActivitySafely(context, selfieIntent)
+                "Opening front camera for a selfie."
+            } catch (e: Exception) {
+                openApp("camera")
+            }
+        }
+
+        if (clean == "record video" || clean == "take video" || clean == "capture video") {
+            val videoIntent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                ActivityLauncherHelper.startActivitySafely(context, videoIntent)
+                "Opening camera to record video."
+            } catch (e: Exception) {
+                openApp("camera")
             }
         }
 
