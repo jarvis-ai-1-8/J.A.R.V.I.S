@@ -224,27 +224,20 @@ class JarvisConversationService : Service() {
             if (!liveWebSocketReady(instance)) return false
 
             val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
-            cameraManager.onStartedListener = {
-                activeInstance?.applyForegroundServiceTypes()
-            }
-            cameraManager.onStoppedListener = {
-                activeInstance?.applyForegroundServiceTypes()
-            }
+            cameraManager.onStartedListener = { }
+            cameraManager.onStoppedListener = { }
             val started = cameraManager.startCapture(context, useFrontCamera) { jpegBytes ->
                 val frameInstance = activeInstance ?: return@startCapture
                 if (frameInstance.canSendVideoFrame()) {
                     frameInstance.liveWebSocket?.sendMediaChunk(jpegBytes)
                 }
             }
-            if (started) {
-                instance.applyForegroundServiceTypes()
-            }
+            // camera started
             return started
         }
 
         fun stopCameraCapture() {
             com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
-            activeInstance?.applyForegroundServiceTypes()
         }
 
         /** True while a foreground instance of this service exists in any mode. */
