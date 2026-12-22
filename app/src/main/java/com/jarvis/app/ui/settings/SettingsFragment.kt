@@ -112,12 +112,6 @@ class SettingsFragment : Fragment() {
         val modelDisplay = preferences.aiModel.removePrefix("models/")
         binding.tvCurrentModel.text = "$modelDisplay • Live WebSocket"
 
-        binding.tvSmartHomeStatus.text = if (JarvisApp.instance.smartHomeManager.isConfigured()) {
-            "SmartThings token saved • Manage devices and scenes"
-        } else {
-            "Connect SmartThings devices, scenes and voice control"
-        }
-
         // Theme
         binding.tvCurrentTheme.text = when (preferences.appTheme) {
             "dark" -> "Dark Theme"
@@ -179,10 +173,6 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(requireContext(), HandsFreeActivity::class.java))
         }
 
-        binding.rowSmartHome.setOnClickListener {
-            startActivity(Intent(requireContext(), SmartHomeActivity::class.java))
-        }
-
         // Section 3: Appearance & Security
         binding.rowAppTheme.setOnClickListener {
             ThemeSelectionBottomSheet.newInstance().show(childFragmentManager, ThemeSelectionBottomSheet.TAG)
@@ -206,7 +196,11 @@ class SettingsFragment : Fragment() {
         }
 
         binding.btnSocialInstagram.setOnClickListener {
-            openUrl("https://www.instagram.com/_virat_ion_")
+            openUrl("https://www.instagram.com/techgptx.ai")
+        }
+
+        binding.btnSocialYoutube.setOnClickListener {
+            openUrl("https://youtube.com/@TechGptX")
         }
 
         binding.tvFooterCredit.setOnClickListener {

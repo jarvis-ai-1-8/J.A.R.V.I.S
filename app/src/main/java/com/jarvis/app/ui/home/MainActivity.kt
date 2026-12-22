@@ -3,10 +3,8 @@ package com.jarvis.app.ui.home
 import android.Manifest
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -44,7 +42,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     val viewModel: MainViewModel by viewModels()
     private var activeSnackbar: Snackbar? = null
-    private var startAfterPermissions = false
 
     private var currentTab = TAB_HOME
     private val homeFragment by lazy { HomeFragment() }
@@ -56,9 +53,8 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         if (isGranted) {
-            continuePermissionFlow()
+            checkPermissionsAndStart()
         } else {
-            startAfterPermissions = false
             Toast.makeText(
                 this,
                 "Microphone permission is required for voice conversation.",
@@ -71,24 +67,13 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         if (isGranted) {
-            continuePermissionFlow()
+            checkPermissionsAndStart()
         } else {
-            startAfterPermissions = false
             Toast.makeText(
                 this,
                 "Notification permission is required to run in the background.",
                 Toast.LENGTH_LONG
             ).show()
-        }
-    }
-
-    private val batteryOptimizationLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (PermissionHelper.hasBatteryOptimizationPermission(this)) {
-            continuePermissionFlow()
-        } else {
-            startAfterPermissions = false
         }
     }
 
@@ -101,9 +86,6 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
             try {
-                if (com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing.value) {
-                    JarvisConversationService.stopCameraCapture()
-                }
                 if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
                     Toast.makeText(this, "Start Jarvis and wait for LIVE before sharing your screen.", Toast.LENGTH_LONG).show()
                     return@registerForActivityResult
@@ -144,71 +126,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val cameraPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted: Boolean ->
-        if (isGranted) {
-            startCameraCaptureInternal()
-        } else {
-            Toast.makeText(
-                this,
-                "Camera permission is required for Jarvis to see through the camera.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
     private var appliedThemeKey: String = ""
     private var appliedCustomHex: String = ""
-
-    fun toggleCamera() {
-        val cameraManager = com.jarvis.app.vision.CameraCaptureManager.getInstance()
-        if (cameraManager.isCapturing.value) {
-            JarvisConversationService.stopCameraCapture()
-            Toast.makeText(this, "Camera stopped.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
-            Toast.makeText(this, "Start Jarvis and wait for LIVE before opening the camera.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (!cameraManager.hasCamera(this)) {
-            Toast.makeText(this, "No camera is available on this device.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-            return
-        }
-        startCameraCaptureInternal()
-    }
-
-    private fun startCameraCaptureInternal() {
-        if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
-            Toast.makeText(this, "Start Jarvis and wait for LIVE before opening the camera.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
-            JarvisConversationService.stopScreenCapture()
-        }
-        if (!JarvisConversationService.startCameraCapture(this)) {
-            Toast.makeText(this, "Could not start the camera. Check the camera permission and try again.", Toast.LENGTH_LONG).show()
-            return
-        }
-        Toast.makeText(this, "Starting camera…", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            delay(2500L)
-            val cameraManager = com.jarvis.app.vision.CameraCaptureManager.getInstance()
-            if (!cameraManager.isCapturing.value) return@launch
-            if (cameraManager.hasReceivedFrame.value) {
-                Toast.makeText(this@MainActivity, "Camera is live. Jarvis can see through the camera.", Toast.LENGTH_LONG).show()
-            } else {
-                JarvisConversationService.stopCameraCapture()
-                Toast.makeText(this@MainActivity, "No camera frames arrived, so the camera was stopped.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
 
     fun toggleScreenShare() {
         if (com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
@@ -218,9 +137,6 @@ class MainActivity : AppCompatActivity() {
             if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
                 Toast.makeText(this, "Start Jarvis and wait for LIVE before sharing your screen.", Toast.LENGTH_LONG).show()
                 return
-            }
-            if (com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing.value) {
-                JarvisConversationService.stopCameraCapture()
             }
             try {
                 val intent = mediaProjectionManager.createScreenCaptureIntent()
@@ -258,6 +174,7 @@ class MainActivity : AppCompatActivity() {
         setupBottomNavigation()
         setupBackPress()
         observeViewModel()
+        checkPermissionsAndStart()
         initAIBrain()
 
         if (savedInstanceState == null) {
@@ -349,11 +266,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun handleMicOrOrbClick() {
-        if (JarvisConversationService.isSessionOn.value) {
-            viewModel.toggleSession()
-            return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return
+            }
         }
-        checkPermissionsAndStart()
+        val serviceIntent = Intent(this, JarvisConversationService::class.java)
+        if (!JarvisConversationService.isServiceRunning()) {
+            ContextCompat.startForegroundService(this, serviceIntent)
+            Toast.makeText(this, "Starting JARVIS...", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                delay(800)
+                viewModel.toggleSession()
+            }
+        } else {
+            viewModel.toggleSession()
+        }
     }
 
     fun handleHoldMicOrOrb() {
@@ -374,61 +303,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkPermissionsAndStart() {
-        startAfterPermissions = true
-        continuePermissionFlow()
-    }
-
-    private fun continuePermissionFlow() {
-        if (!PermissionHelper.hasRecordAudioPermission(this)) {
-            requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        val missing = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (missing.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && missing.contains(Manifest.permission.POST_NOTIFICATIONS)) {
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (missing.contains(Manifest.permission.RECORD_AUDIO)) {
+                requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
             return
         }
-        if (!PermissionHelper.hasNotificationPermission(this)) {
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
-        }
-        if (!PermissionHelper.hasBatteryOptimizationPermission(this)) {
-            showBatteryOptimizationDialog()
-            return
-        }
-        if (startAfterPermissions) {
-            startAfterPermissions = false
-            viewModel.toggleSession()
-        }
-    }
-
-    private fun showBatteryOptimizationDialog() {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Unrestricted Battery Required")
-            .setMessage(
-                "Jarvis requires Unrestricted Battery access so it can stay active in the background and respond to wake words.\n\nPlease allow it or open Settings."
-            )
-            .setPositiveButton("ALLOW") { _, _ ->
-                val intent = Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:$packageName")
-                )
-                try {
-                    batteryOptimizationLauncher.launch(intent)
-                } catch (_: Exception) {
-                    batteryOptimizationLauncher.launch(
-                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    )
-                }
-            }
-            .setNeutralButton("OPEN SETTINGS") { _, _ ->
-                try {
-                    batteryOptimizationLauncher.launch(
-                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    )
-                } catch (_: Exception) {
-                    startAfterPermissions = false
-                }
-            }
-            .setNegativeButton("CANCEL") { _, _ ->
-                startAfterPermissions = false
-            }
-            .show()
     }
 
     private fun setupBackPress() {

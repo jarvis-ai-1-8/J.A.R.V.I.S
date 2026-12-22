@@ -15,8 +15,7 @@ class MemoryManager(
     private val repository: MemoryRepository,
     private val preferences: AppPreferences,
     private val chatRepository: com.jarvis.app.data.repository.ChatRepository,
-    private val scope: CoroutineScope,
-    private val peopleStore: PrivatePeopleStore
+    private val scope: CoroutineScope
 ) {
     companion object {
         private const val TAG = "MemoryManager"
@@ -34,22 +33,6 @@ class MemoryManager(
             val savedTurns = chatRepository.turns.value
             _shortTermHistory.value = savedTurns.takeLast(MAX_SHORT_TERM_TURNS)
             Log.i(TAG, "Preloaded ${_shortTermHistory.value.size} persistent turns into active memory.")
-        }
-
-        // Move any previously saved contacts out of the plaintext database into the
-        // encrypted private vault so friends & family details are never left exposed.
-        scope.launch(Dispatchers.IO) {
-            try {
-                val legacyContacts = repository.getAllMemories()
-                    .filter { it.category == MemoryEntity.CATEGORY_CONTACTS }
-                if (legacyContacts.isNotEmpty()) {
-                    peopleStore.migrateLegacyContacts(legacyContacts)
-                    repository.deleteMemoriesByCategory(MemoryEntity.CATEGORY_CONTACTS)
-                    Log.i(TAG, "Migrated ${legacyContacts.size} contacts into the private vault.")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Contact migration failed", e)
-            }
         }
     }
 
@@ -97,14 +80,7 @@ class MemoryManager(
             return "I didn't catch what you'd like me to remember, Sir."
         }
 
-        val storedPrivately = peopleStore.learnFromStatement(clean)
         learnPreferencesFromConversation(clean)
-
-        if (storedPrivately) {
-            val privateResponse = "Sir, I have saved that privately in my encrypted friends and family vault."
-            chatRepository.addTurn(clean, privateResponse)
-            return privateResponse
-        }
 
         val lower = clean.lowercase(Locale.ROOT)
         val category = when {
@@ -142,12 +118,8 @@ class MemoryManager(
             return "Please tell me what you would like me to forget, Sir."
         }
 
-        // Also erase matching people from the encrypted friends & family vault.
-        val person = peopleStore.findPerson(clean)
-        val removedFromVault = if (person != null) peopleStore.deletePerson(person.name) else false
-
         val deletedCount = repository.deleteMemoriesByKeyword(clean)
-        val response = if (deletedCount > 0 || removedFromVault) {
+        val response = if (deletedCount > 0) {
             "Sir, I have erased $clean from my persistent memory."
         } else {
             "I couldn't find any memory matching '$clean'."
@@ -286,8 +258,7 @@ class MemoryManager(
         if (clean.isBlank() || clean.length < 3) return
 
         scope.launch(Dispatchers.IO) {
-            // 0. PRIVATE FRIENDS & FAMILY VAULT (encrypted, owner-only)
-            peopleStore.learnFromStatement(clean)
+            val lower = clean.lowercase(Locale.ROOT)
 
             // 1. EXPLICIT "REMEMBER THAT" / "YAAD RAKHNA" STATEMENTS
             val rememberMatch = Regex("(?i).*(?:remember\\s+that|remember\\s+to|remember|yaad\\s+rakhna\\s+ki|yaad\\s+rakhna)\\s+(.+)$").find(clean)
@@ -408,8 +379,21 @@ class MemoryManager(
             }
 
             // 8. PERSONAL RELATIONSHIPS / CONTACTS
-            // Handled by peopleStore.learnFromStatement() above so friends & family
-            // details are kept encrypted and out of the plaintext memory database.
+            val contactMatch = Regex("(?i).*\\b([a-zA-Z0-9]+)\\s+is\\s+my\\s+(brother|sister|friend|best\\s+friend|mom|dad|father|mother|cousin|boss|wife|husband)[.,!]?$").find(clean)
+                ?: Regex("(?i).*\\b([a-zA-Z0-9]+)\\s+mera\\s+(bhai|dost|yaar|papa|mummy)[.,!]?$").find(clean)
+            if (contactMatch != null) {
+                val name = contactMatch.groupValues[1].trim().replaceFirstChar { it.uppercase() }
+                val relation = contactMatch.groupValues[2].trim()
+                if (name.isNotBlank() && name.length > 1 && !listOf("who", "he", "she", "this", "that", "it").contains(name.lowercase(Locale.ROOT))) {
+                    repository.saveMemory(
+                        rawText = "$name is user's $relation",
+                        category = MemoryEntity.CATEGORY_CONTACTS,
+                        key = "relation_$name",
+                        value = relation
+                    )
+                    Log.i(TAG, "Learned personal relationship: $name is $relation")
+                }
+            }
 
             // 9. GENERAL PREFERENCES (e.g. food, vehicles, colors, hobbies)
             val prefMatch = Regex("(?i).*\\b(?:i\\s+love\\s+|i\\s+like\\s+|my\\s+favou?rite\\s+)([a-zA-Z0-9\\s]+?)\\s+(?:is|are)\\s+([a-zA-Z0-9\\s]+?)[.,!]?$").find(clean)
@@ -426,21 +410,6 @@ class MemoryManager(
                     Log.i(TAG, "Learned general preference: $topic -> $prefValue")
                 }
             }
-        }
-    }
-
-    // --- Private Friends & Family Vault ---
-
-    fun findPerson(query: String): PrivatePeopleStore.Person? = peopleStore.findPerson(query)
-
-    fun describePerson(person: PrivatePeopleStore.Person): String = peopleStore.describe(person)
-
-    fun getPersonAnswer(query: String): String {
-        val person = peopleStore.findPerson(query)
-        return if (person != null) {
-            peopleStore.describe(person)
-        } else {
-            "I don't have any saved details about '$query', Sir."
         }
     }
 
@@ -490,14 +459,6 @@ class MemoryManager(
                 }
             }
         }
-
-        // Encrypted friends & family vault, plus the instruction that teaches
-        // JARVIS to look a person up when the details are not already in context.
-        val peopleContext = peopleStore.buildPromptContext()
-        if (peopleContext.isNotBlank()) {
-            sb.append(peopleContext)
-        }
-        sb.append(peopleStore.buildLookupHint())
 
         return sb.toString()
     }

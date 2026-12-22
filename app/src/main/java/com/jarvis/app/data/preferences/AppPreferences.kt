@@ -42,7 +42,6 @@ class AppPreferences(context: Context) {
         private const val ENCRYPTED_API_PREF_NAME = "jarvis_secure_api_prefs"
         private const val TAG = "AppPreferences"
         private const val KEY_API_KEY = "key_api_key"
-        private const val KEY_SMARTTHINGS_TOKEN = "key_smartthings_token"
         private const val KEY_MODEL = "key_model"
         private const val KEY_VOICE = "key_voice"
         private const val KEY_PERSONALITY = "key_personality"
@@ -183,23 +182,6 @@ class AppPreferences(context: Context) {
 
     val canStoreApiKeySecurely: Boolean get() = secureApiPrefs != null
 
-    var smartThingsToken: String
-        get() = secureApiPrefs?.getString(KEY_SMARTTHINGS_TOKEN, "")
-            ?.trim()
-            ?.removePrefix("Bearer ")
-            ?.removePrefix("bearer ")
-            ?.trim()
-            ?: ""
-        set(value) {
-            val secure = checkNotNull(secureApiPrefs) { "Secure token storage is unavailable on this device." }
-            val clean = value.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
-            val saved = if (clean.isEmpty()) secure.edit().remove(KEY_SMARTTHINGS_TOKEN).commit()
-            else secure.edit().putString(KEY_SMARTTHINGS_TOKEN, clean).commit()
-            check(saved) { "Could not save the SmartThings token to encrypted storage." }
-        }
-
-    val canStoreSmartThingsTokenSecurely: Boolean get() = secureApiPrefs != null
-
     private fun migrateApiKeyToEncryptedStorage() {
         val legacyKey = prefs.getString(KEY_API_KEY, null)?.trim().orEmpty()
         if (legacyKey.isEmpty()) return
@@ -306,7 +288,7 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_CUSTOM_ENDPOINT, value.trim()).apply()
 
     var userBirthday: String
-        get() = prefs.getString(KEY_USER_BIRTHDAY, "18 December 2009") ?: ""
+        get() = prefs.getString(KEY_USER_BIRTHDAY, "") ?: ""
         set(value) {
             prefs.edit().putString(KEY_USER_BIRTHDAY, value.trim()).commit()
         }

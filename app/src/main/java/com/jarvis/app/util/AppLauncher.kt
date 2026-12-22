@@ -234,12 +234,7 @@ object AppLauncher {
             }
         }
 
-        // A real dual/cloned app means the SAME package exists on more than one profile
-        // (or cloning is explicitly enabled for it). Two different apps whose labels merely
-        // contain the spoken word must never block a direct launch.
-        val samePackageOnMultipleProfiles = matches.size >= 2 &&
-            matches.map { it.packageName }.distinct().size == 1
-        val isDual = samePackageOnMultipleProfiles || isDualAppEnabled(context, matches[0].packageName)
+        val isDual = matches.size >= 2 || isDualAppEnabled(context, matches[0].packageName)
 
         if (!isDual) {
             val success = launchInstalledApp(context, matches[0], 1)
@@ -277,10 +272,9 @@ object AppLauncher {
     }
 
     fun launchApp(context: Context, appName: String, appNumber: Int? = null): Boolean {
-        return when (val res = openAppResult(context, appName, appNumber)) {
+        return when (openAppResult(context, appName, appNumber)) {
             is OpenAppResult.Success -> true
-            // Never report success without launching: open the primary app directly.
-            is OpenAppResult.MultipleFound -> launchInstalledApp(context, res.matches[0], appNumber ?: 1)
+            is OpenAppResult.MultipleFound -> true
             else -> false
         }
     }

@@ -62,7 +62,7 @@ class HandsFreeActivity : AppCompatActivity() {
         }
 
         binding.btnHandsFreeInstagram.setOnClickListener {
-            openUrl("https://www.instagram.com/_virat_ion_")
+            openUrl("https://www.instagram.com/techgptx.ai")
         }
 
         binding.tvFooterHandsFree.setOnClickListener {

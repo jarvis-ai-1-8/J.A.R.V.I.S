@@ -94,10 +94,6 @@ class HomeFragment : Fragment() {
             (activity as? MainActivity)?.toggleScreenShare()
         }
 
-        binding.btnCameraQuick.setOnClickListener {
-            (activity as? MainActivity)?.toggleCamera()
-        }
-
         binding.btnSavedMemories.setOnClickListener {
             startActivity(Intent(requireContext(), MemoryActivity::class.java))
         }
@@ -344,22 +340,6 @@ class HomeFragment : Fragment() {
                         }
                         binding.tvQuickScreenShareStatus.setTextColor(
                             if (sharing && hasFrame) Color.parseColor("#10B981")
-                            else ContextCompat.getColor(requireContext(), R.color.text_subtle)
-                        )
-                    }
-                }
-
-                launch {
-                    val cameraCapture = com.jarvis.app.vision.CameraCaptureManager.getInstance()
-                    combine(cameraCapture.isCapturing, cameraCapture.hasReceivedFrame) { active, hasFrame -> active to hasFrame }
-                        .collect { (active, hasFrame) ->
-                        binding.tvQuickCameraStatus.text = when {
-                            !active -> "Off"
-                            !hasFrame -> "Starting…"
-                            else -> "Live"
-                        }
-                        binding.tvQuickCameraStatus.setTextColor(
-                            if (active && hasFrame) Color.parseColor("#10B981")
                             else ContextCompat.getColor(requireContext(), R.color.text_subtle)
                         )
                     }

@@ -23,15 +23,8 @@ object VoskModelManager {
     private val _isSpeakerModelReady = MutableStateFlow(false)
     val isSpeakerModelReady: StateFlow<Boolean> = _isSpeakerModelReady.asStateFlow()
 
-    private val _isTeluguModelReady = MutableStateFlow(false)
-    val isTeluguModelReady: StateFlow<Boolean> = _isTeluguModelReady.asStateFlow()
-
     @Volatile
     var model: Model? = null
-        private set
-
-    @Volatile
-    var teluguModel: Model? = null
         private set
 
     @Volatile
@@ -41,7 +34,7 @@ object VoskModelManager {
     private val isInitializing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun init(context: Context, scope: CoroutineScope) {
-        if (model != null && teluguModel != null) return
+        if (model != null && speakerModel != null) return
         if (!isInitializing.compareAndSet(false, true)) return
 
         scope.launch(Dispatchers.IO) {
@@ -86,29 +79,6 @@ object VoskModelManager {
                     Log.i(TAG, "Vosk SpeakerModel ready in memory!")
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to load Vosk SpeakerModel: ${e.message}", e)
-                }
-
-                // 3. Unpack & load Telugu model for offline family Q&A.
-                try {
-                    val teTargetDir = File(context.filesDir, "vosk-model-te")
-                    val teMarkerFile = File(teTargetDir, "am/final.mdl")
-
-                    if (!teMarkerFile.exists() || teMarkerFile.length() == 0L) {
-                        Log.i(TAG, "Unpacking Telugu Vosk model to: ${teTargetDir.absolutePath}")
-                        teTargetDir.deleteRecursively()
-                        teTargetDir.mkdirs()
-                        copyAssetFolder(context.assets, "model-te", teTargetDir)
-                        Log.i(TAG, "Telugu Vosk model unpacked successfully.")
-                    } else {
-                        Log.i(TAG, "Telugu Vosk model already unpacked at: ${teTargetDir.absolutePath}")
-                    }
-
-                    val loadedTelugu = Model(teTargetDir.absolutePath)
-                    teluguModel = loadedTelugu
-                    _isTeluguModelReady.value = true
-                    Log.i(TAG, "Telugu Vosk Model ready in memory!")
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Failed to load Telugu Vosk Model: ${e.message}", e)
                 }
 
                 isInitializing.set(false)

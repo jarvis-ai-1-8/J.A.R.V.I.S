@@ -52,10 +52,6 @@ class MemoryRepository(private val memoryDao: MemoryDao) {
         return memoryDao.deleteMemoriesByKeyword(keyword)
     }
 
-    suspend fun deleteMemoriesByCategory(category: String): Int {
-        return memoryDao.deleteMemoriesByCategory(category)
-    }
-
     suspend fun clearAll() {
         memoryDao.clearAllMemories()
     }

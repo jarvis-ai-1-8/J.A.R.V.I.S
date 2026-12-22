@@ -11,7 +11,6 @@ import com.jarvis.app.automation.youtube.YouTubeAutomationManager
 import com.jarvis.app.data.memory.MemoryDatabase
 import com.jarvis.app.data.memory.MemoryManager
 import com.jarvis.app.data.memory.MemoryRepository
-import com.jarvis.app.data.memory.PrivatePeopleStore
 import com.jarvis.app.data.preferences.AppPreferences
 import com.jarvis.app.data.preferences.YouTubePreferences
 import com.jarvis.app.data.repository.ChatRepository
@@ -59,35 +58,17 @@ class JarvisApp : Application() {
     lateinit var commandExecutor: CommandExecutor
         private set
 
-    lateinit var scheduleManager: ScheduleManager
-        private set
-
-    lateinit var deviceIntelligenceManager: DeviceIntelligenceManager
-        private set
-
-    lateinit var smartHomeManager: SmartHomeManager
-        private set
-
     override fun onCreate() {
         super.onCreate()
         SecurityManager.verify(this)
         instance = this
         preferences = AppPreferences(this)
         chatRepository = ChatRepository(preferences)
-        scheduleManager = ScheduleManager(this)
-        deviceIntelligenceManager = DeviceIntelligenceManager(this)
-        smartHomeManager = SmartHomeManager(preferences)
 
         // Memory System
         memoryDatabase = MemoryDatabase.getInstance(this)
         memoryRepository = MemoryRepository(memoryDatabase.memoryDao())
-        memoryManager = MemoryManager(
-            memoryRepository,
-            preferences,
-            chatRepository,
-            appScope,
-            PrivatePeopleStore(this)
-        )
+        memoryManager = MemoryManager(memoryRepository, preferences, chatRepository, appScope)
 
         // Automation Systems
         youTubePreferences = YouTubePreferences(this)

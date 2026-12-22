@@ -27,13 +27,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import com.jarvis.app.DeviceSnapshot
 import com.jarvis.app.JarvisApp
-import com.jarvis.app.Schedule
-import com.jarvis.app.ScheduleManager
-import com.jarvis.app.SmartHomeDevice
-import com.jarvis.app.SmartHomeScene
-import com.jarvis.app.SmartHomeStatus
 import com.jarvis.app.audio.VoskModelManager
 import org.json.JSONObject
 import org.vosk.Recognizer
@@ -67,9 +61,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.Locale
 
@@ -174,7 +165,6 @@ class JarvisConversationService : Service() {
         }
 
         val isScreenSharing: StateFlow<Boolean> = com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing
-        val isCameraActive: StateFlow<Boolean> = com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing
 
         fun elevateToMediaProjection(): Boolean {
             return activeInstance?.elevateToMediaProjection() == true
@@ -211,9 +201,10 @@ class JarvisConversationService : Service() {
         fun sendImmediateVideoFrame(jpegBytes: ByteArray) {
             val instance = activeInstance ?: return
             val ws = instance.liveWebSocket ?: return
-            // Camera and screen imagery are opt-in. Gemini Live accepts concurrent real-time
-            // modalities, including while a response or tool action is in progress.
-            if (!isVisualInputActive() || !ws.isSessionReady() || jpegBytes.isEmpty()) return
+            // Screen imagery is opt-in. Gemini Live accepts concurrent real-time modalities,
+            // including while a response or tool action is in progress.
+            if (!com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value ||
+                !ws.isSessionReady() || jpegBytes.isEmpty()) return
             ws.sendMediaChunk(jpegBytes)
         }
 
@@ -222,51 +213,11 @@ class JarvisConversationService : Service() {
             activeInstance?.demoteFromMediaProjection()
         }
 
-        fun startCameraCapture(context: Context, useFrontCamera: Boolean = false): Boolean {
-            val instance = activeInstance ?: return false
-            if (!liveWebSocketReady(instance)) return false
-
-            val cameraManager = com.jarvis.app.vision.CameraCaptureManager.getInstance()
-            cameraManager.onStartedListener = {
-                activeInstance?.applyForegroundServiceTypes()
-            }
-            cameraManager.onStoppedListener = {
-                activeInstance?.applyForegroundServiceTypes()
-            }
-            val started = cameraManager.startCapture(context, useFrontCamera) { jpegBytes ->
-                val frameInstance = activeInstance ?: return@startCapture
-                if (frameInstance.canSendVideoFrame()) {
-                    frameInstance.liveWebSocket?.sendMediaChunk(jpegBytes)
-                }
-            }
-            if (started) {
-                instance.applyForegroundServiceTypes()
-            }
-            return started
-        }
-
-        fun stopCameraCapture() {
-            com.jarvis.app.vision.CameraCaptureManager.getInstance().stopCapture()
-            activeInstance?.applyForegroundServiceTypes()
-        }
-
-        private fun isVisualInputActive(): Boolean =
-            com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value ||
-                com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing.value
-
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
 
         fun sendTextMessage(text: String) {
             val instance = activeInstance ?: return
-            val localFamilyAnswer = com.jarvis.app.util.FamilyKnowledge.answer(text)
-            if (localFamilyAnswer != null) {
-                instance.speakWithTts(localFamilyAnswer, "family_local_${System.currentTimeMillis()}")
-                JarvisApp.instance.chatRepository.addTurn(text, localFamilyAnswer)
-                return
-            }
-            instance.isWakeAuthorizedForCurrentTurn = true
-            instance.allowFirstTurnWithoutWakeWord = true
             instance.liveWebSocket?.sendClientContent(text)
             JarvisApp.instance.chatRepository.addTurn(text, "")
         }
@@ -388,17 +339,6 @@ class JarvisConversationService : Service() {
             goal.contains("spotify") && listOf("play", "bajao", "chalao").any(goal::contains) -> 120_000L
             else -> 25_000L
         }
-    }
-
-    private fun toolTimeoutMs(name: String): Long {
-        val base = automationToolTimeoutMs()
-        val smartHomeTools = setOf(
-            "list_smart_home_devices",
-            "get_smart_home_status",
-            "control_smart_home_device",
-            "run_smart_home_scene"
-        )
-        return if (name in smartHomeTools) maxOf(base, 45_000L) else base
     }
 
     private fun autonomousTaskStepLimit(): Int = if (isInstagramBulkTask()) 400 else MAX_AUTONOMOUS_STEPS
@@ -536,17 +476,11 @@ class JarvisConversationService : Service() {
     /** Real-time video and audio are concurrent input modalities in Gemini Live. */
     fun canSendVideoFrame(): Boolean {
         val ws = liveWebSocket ?: return false
-        val visualInputActive =
-            com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value ||
-                com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing.value
-        return visualInputActive && ws.isSessionReady()
+        return com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value && ws.isSessionReady()
     }
 
     // --- Standby / wake-word components (Pure Vosk) ---
     private var voskSpeechService: SpeechService? = null
-    private var offlineQaService: SpeechService? = null
-    @Volatile
-    private var offlineQaHandled = false
     private var tts: TextToSpeech? = null
     @Volatile
     private var isTtsReady = false
@@ -555,12 +489,6 @@ class JarvisConversationService : Service() {
     private var standbyActivatedTime = 0L
     @Volatile
     private var isPendingWakeGreeting = false
-    @Volatile
-    private var pendingWakeCommand: String? = null
-    @Volatile
-    private var isWakeAuthorizedForCurrentTurn = false
-    @Volatile
-    private var allowFirstTurnWithoutWakeWord = false
     private var headsetAudioRouter: com.jarvis.app.audio.HeadsetAudioRouter? = null
 
     override fun onCreate() {
@@ -709,8 +637,18 @@ class JarvisConversationService : Service() {
 
     private fun ensureMicrophoneForegroundService() {
         val notification = buildNotification()
+        var combinedTypes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+            combinedTypes = combinedTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        }
+
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val combinedTypes = currentForegroundServiceTypes()
             try {
                 startForeground(NOTIFICATION_ID, notification, combinedTypes)
                 Log.d("JarvisService", "startForeground elevated to types=$combinedTypes")
@@ -729,43 +667,19 @@ class JarvisConversationService : Service() {
         }
     }
 
-    private fun currentForegroundServiceTypes(): Int {
-        var types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
-            types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-            com.jarvis.app.vision.CameraCaptureManager.getInstance().isCapturing.value) {
-            types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        }
-        return types
-    }
-
-    private fun applyForegroundServiceTypes(): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return true
-        return try {
-            val types = currentForegroundServiceTypes()
-            startForeground(NOTIFICATION_ID, buildNotification(), types)
-            Log.i("JarvisService", "Foreground service types updated to $types")
-            true
-        } catch (e: Exception) {
-            Log.w("JarvisService", "Failed to update foreground service types: ${e.message}")
-            false
-        }
-    }
-
     fun elevateToMediaProjection(): Boolean {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val types = currentForegroundServiceTypes() or
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            return try {
-                startForeground(NOTIFICATION_ID, buildNotification(), types)
+            val notification = buildNotification()
+            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            try {
+                startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service elevated to include MEDIA_PROJECTION")
-                true
+                return true
             } catch (e: Exception) {
                 Log.w("JarvisService", "Failed to elevate to MEDIA_PROJECTION: ${e.message}")
-                false
+                return false
             }
         }
         return true
@@ -773,9 +687,11 @@ class JarvisConversationService : Service() {
 
     fun demoteFromMediaProjection() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val notification = buildNotification()
+            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             try {
-                val types = currentForegroundServiceTypes()
-                startForeground(NOTIFICATION_ID, buildNotification(), types)
+                startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service demoted from MEDIA_PROJECTION")
             } catch (e: Exception) {
                 Log.w("JarvisService", "Failed to demote from MEDIA_PROJECTION: ${e.message}")
@@ -830,8 +746,7 @@ class JarvisConversationService : Service() {
                 userLocation = preferences.userLocation,
                 isTorchOn = app.phoneControlManager.isTorchOn,
                 language = preferences.language,
-                isSilentExecutionMode = preferences.isSilentExecutionMode,
-                deviceContext = app.deviceIntelligenceManager.summary()
+                isSilentExecutionMode = preferences.isSilentExecutionMode
             )
         }
     }
@@ -882,8 +797,6 @@ class JarvisConversationService : Service() {
 
         _isSessionOn.value = true
         _isStandby.value = false
-        isWakeAuthorizedForCurrentTurn = true
-        allowFirstTurnWithoutWakeWord = true
         lastResponseTimedOut = false
         val now = System.currentTimeMillis()
         lastUserSpeechDetectedTime = now
@@ -963,15 +876,9 @@ class JarvisConversationService : Service() {
                                 }
                                 if (isPendingWakeGreeting) {
                                     isPendingWakeGreeting = false
-                                    if (pendingWakeCommand.isNullOrBlank() && !hasSpeechInCurrentUtterance) {
+                                    if (!hasSpeechInCurrentUtterance) {
                                         liveWebSocket?.sendClientContent("Hey Jarvis")
                                     }
-                                }
-                                val wakeCommand = pendingWakeCommand
-                                pendingWakeCommand = null
-                                if (!wakeCommand.isNullOrBlank()) {
-                                    isWakeAuthorizedForCurrentTurn = true
-                                    liveWebSocket?.sendClientContent(wakeCommand)
                                 }
                             }
                         }
@@ -982,10 +889,6 @@ class JarvisConversationService : Service() {
                             thinkingTimeoutJob?.cancel()
                             thinkingTimeoutJob = null
                             lastResponseTimedOut = false
-                            if (!isWakeAuthorizedForCurrentTurn && !isAutonomousTaskRunning) {
-                                Log.d("JarvisService", "Ignoring assistant audio: current turn was not addressed with a wake word")
-                                return
-                            }
                             if (suppressAudioUntilTurnComplete) {
                                 Log.w("JarvisService", "onAudioDataReceived: Audio suppressed (suppressAudioUntilTurnComplete=true)")
                                 return
@@ -1050,12 +953,6 @@ class JarvisConversationService : Service() {
                             val trimmed = textChunk.trim()
                             if (trimmed.isNotEmpty()) {
                                 val startsNewUserTurn = currentTurnUserText.isEmpty()
-                                if (startsNewUserTurn) {
-                                    if (!allowFirstTurnWithoutWakeWord) {
-                                        isWakeAuthorizedForCurrentTurn = containsWakeWord(trimmed)
-                                    }
-                                    allowFirstTurnWithoutWakeWord = false
-                                }
                                 val answeringTaskBlocker = startsNewUserTurn && isAutonomousTaskRunning && autonomousWaitingForUser
                                 if (answeringTaskBlocker) {
                                     autonomousWaitingForUser = false
@@ -1094,9 +991,6 @@ class JarvisConversationService : Service() {
                                     currentTurnUserText.append(" ")
                                 }
                                 currentTurnUserText.append(trimmed)
-                                if (containsWakeWord(currentTurnUserText.toString())) {
-                                    isWakeAuthorizedForCurrentTurn = true
-                                }
                                 _liveUserTranscript.value = currentTurnUserText.toString().trim()
                                 if (_conversationState.value == ConversationState.IDLE) {
                                     setConversationState(ConversationState.LISTENING)
@@ -1707,13 +1601,9 @@ class JarvisConversationService : Service() {
                                 } else {
                                     if (!hasSignalledUtteranceEnd) {
                                         hasSignalledUtteranceEnd = true
-                                        // If a visual input is active, send one fresh snapshot right with the question
-                                        if (isVisualInputActive()) {
-                                            val snapshot = if (com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
-                                                com.jarvis.app.vision.ScreenCaptureManager.getInstance().captureSnapshotJpeg(60)
-                                            } else {
-                                                com.jarvis.app.vision.CameraCaptureManager.getInstance().captureSnapshotJpeg()
-                                            }
+                                        // If screen capture is active, send one fresh snapshot right with the question
+                                        if (com.jarvis.app.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+                                            val snapshot = com.jarvis.app.vision.ScreenCaptureManager.getInstance().captureSnapshotJpeg(60)
                                             if (snapshot != null && snapshot.isNotEmpty()) {
                                                 liveWebSocket?.sendMediaChunk(snapshot)
                                             }
@@ -1763,230 +1653,6 @@ class JarvisConversationService : Service() {
     @Volatile
     private var pendingGenericCommand: com.jarvis.app.automation.command.JarvisCommand? = null
 
-    private fun parseScheduleDaysArg(args: JSONObject): List<Int>? {
-        if (!args.has("days_of_week")) return null
-        val array = args.optJSONArray("days_of_week") ?: return null
-        val days = mutableListOf<Int>()
-        for (index in 0 until array.length()) {
-            when (val value = array.opt(index)) {
-                is Number -> value.toInt().takeIf { it in 1..7 }?.let(days::add)
-                is String -> daysFromToken(value)?.let(days::addAll)
-            }
-        }
-        return days.distinct().sorted().ifEmpty { null }
-    }
-
-    private fun daysFromToken(token: String): List<Int>? {
-        val clean = token.trim().lowercase(Locale.ROOT)
-        return when (clean) {
-            "daily", "everyday", "every day", "all" -> ScheduleManager.ALL_DAYS
-            "weekday", "weekdays", "mon-fri", "monday to friday" -> ScheduleManager.WEEKDAYS
-            "weekend", "weekends" -> ScheduleManager.WEEKENDS
-            "mon", "monday" -> listOf(1)
-            "tue", "tues", "tuesday" -> listOf(2)
-            "wed", "wednesday" -> listOf(3)
-            "thu", "thur", "thurs", "thursday" -> listOf(4)
-            "fri", "friday" -> listOf(5)
-            "sat", "saturday" -> listOf(6)
-            "sun", "sunday" -> listOf(7)
-            else -> clean.toIntOrNull()?.takeIf { it in 1..7 }?.let(::listOf)
-        }
-    }
-
-    private fun parseScheduleTimeArg(args: JSONObject): Pair<Int, Int>? {
-        val timeText = args.optString("time", "").trim()
-        if (timeText.isNotEmpty()) {
-            parseClockString(timeText)?.let { return it }
-        }
-        if (args.has("hour")) {
-            val hour = args.optInt("hour", -1)
-            val minute = args.optInt("minute", 0)
-            if (hour in 0..23 && minute in 0..59) return hour to minute
-        }
-        return null
-    }
-
-    private fun parseClockString(raw: String): Pair<Int, Int>? {
-        val normalized = raw.trim().lowercase(Locale.ROOT).replace('.', ':')
-        val match = Regex("^(\\d{1,2})(?::(\\d{1,2}))?\\s*(am|pm)?$")
-            .matchEntire(normalized) ?: return null
-        var hour = match.groupValues[1].toIntOrNull() ?: return null
-        val minute = match.groupValues[2].ifBlank { "0" }.toIntOrNull() ?: return null
-        when (match.groupValues[3]) {
-            "am" -> if (hour == 12) hour = 0
-            "pm" -> if (hour in 1..11) hour += 12
-        }
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return hour to minute
-    }
-
-    private fun parseScheduleTimeZoneArg(args: JSONObject): String? {
-        val raw = when {
-            args.has("time_zone") -> args.optString("time_zone", "")
-            args.has("time_zone_id") -> args.optString("time_zone_id", "")
-            else -> return null
-        }
-        return raw.trim().ifBlank { null }
-    }
-
-    private fun nextMatchingTrigger(hour: Int, minute: Int, days: List<Int>?, zone: ZoneId): Long? {
-        val now = System.currentTimeMillis()
-        val startDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        for (dayOffset in 0L..8L) {
-            val date = startDate.plusDays(dayOffset)
-            if (days != null && !days.contains(date.dayOfWeek.value)) continue
-            val candidate = date
-                .atTime(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
-                .atZone(zone)
-                .toInstant()
-                .toEpochMilli()
-            if (candidate > now) return candidate
-        }
-        return null
-    }
-
-    private fun scheduleToJson(schedule: Schedule, manager: ScheduleManager): JSONObject {
-        val next = manager.getNextTriggerMillis(schedule)
-        val zone = manager.timeZoneFor(schedule)
-        return JSONObject().apply {
-            put("schedule_id", schedule.id)
-            put("title", schedule.title)
-            put("description", schedule.description)
-            put("hour", schedule.hour)
-            put("minute", schedule.minute)
-            put("time", String.format(Locale.US, "%02d:%02d", schedule.hour, schedule.minute))
-            put("time_zone", zone.id)
-            put("time_zone_source", if (schedule.timeZoneId == null) "device" else "explicit")
-            put("days_of_week", schedule.daysOfWeek)
-            put("days", formatScheduleDays(schedule.daysOfWeek))
-            put("is_enabled", schedule.isEnabled)
-            put("is_repeating", schedule.isRepeating)
-            put("one_time_at_millis", schedule.oneTimeAt ?: JSONObject.NULL)
-            put("snooze_at_millis", schedule.snoozeAt ?: JSONObject.NULL)
-            put("last_triggered_at_millis", schedule.lastTriggeredAt)
-            put("next_trigger_at_millis", next ?: JSONObject.NULL)
-            put("next_trigger", next?.let { formatScheduleDateTime(it, zone) } ?: JSONObject.NULL)
-            put("next_trigger_utc", next?.let { Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL)
-        }
-    }
-
-    private fun formatScheduleDays(days: List<Int>): String {
-        val names = arrayOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        return when {
-            days.containsAll(ScheduleManager.ALL_DAYS) -> "Every day"
-            days.sorted() == ScheduleManager.WEEKDAYS -> "Weekdays"
-            days.sorted() == ScheduleManager.WEEKENDS -> "Weekends"
-            else -> days.sorted().joinToString(", ") { names.getOrElse(it - 1) { it.toString() } }
-        }
-    }
-
-    private fun formatScheduleDateTime(millis: Long, zone: ZoneId): String =
-        DateTimeFormatter.ofPattern("EEE, dd MMM yyyy 'at' hh:mm a z", Locale.getDefault())
-            .format(Instant.ofEpochMilli(millis).atZone(zone))
-
-    private fun describeSchedule(schedule: Schedule, manager: ScheduleManager): String {
-        val zone = manager.timeZoneFor(schedule)
-        val zoneLabel = if (schedule.timeZoneId == null) "device time (${zone.id})" else zone.id
-        val timing = if (schedule.oneTimeAt != null) {
-            "once on ${formatScheduleDateTime(schedule.oneTimeAt, zone)} ($zoneLabel)"
-        } else {
-            "${formatScheduleDays(schedule.daysOfWeek)} at ${String.format(Locale.US, "%02d:%02d", schedule.hour, schedule.minute)} ($zoneLabel)"
-        }
-        val status = if (schedule.isEnabled) "" else " (paused)"
-        return "\"${schedule.title}\" (id ${schedule.id}) — $timing$status"
-    }
-
-    private fun deviceSnapshotToJson(
-        snapshot: DeviceSnapshot,
-        manager: com.jarvis.app.DeviceIntelligenceManager
-    ): JSONObject {
-        val storageUsed = (snapshot.storageTotalBytes - snapshot.storageFreeBytes).coerceAtLeast(0L)
-        val memoryUsed = (snapshot.memoryTotalBytes - snapshot.memoryAvailableBytes).coerceAtLeast(0L)
-        return JSONObject().apply {
-            put("manufacturer", snapshot.manufacturer)
-            put("model", snapshot.model)
-            put("device", snapshot.device)
-            put("android_version", snapshot.androidRelease)
-            put("sdk_int", snapshot.sdkInt)
-            put("battery", JSONObject().apply {
-                put("percent", snapshot.batteryPercent ?: JSONObject.NULL)
-                put("charging", snapshot.batteryCharging)
-                put("temperature_c", snapshot.batteryTemperatureC ?: JSONObject.NULL)
-                put("health", snapshot.batteryHealth)
-                put("plugged", snapshot.batteryPlugged)
-            })
-            put("storage", JSONObject().apply {
-                put("total_bytes", snapshot.storageTotalBytes)
-                put("free_bytes", snapshot.storageFreeBytes)
-                put("used_bytes", storageUsed)
-                put("total", manager.formatBytes(snapshot.storageTotalBytes))
-                put("free", manager.formatBytes(snapshot.storageFreeBytes))
-                put("used", manager.formatBytes(storageUsed))
-            })
-            put("memory", JSONObject().apply {
-                put("total_bytes", snapshot.memoryTotalBytes)
-                put("available_bytes", snapshot.memoryAvailableBytes)
-                put("used_bytes", memoryUsed)
-                put("total", manager.formatBytes(snapshot.memoryTotalBytes))
-                put("available", manager.formatBytes(snapshot.memoryAvailableBytes))
-                put("low_memory", snapshot.memoryLow)
-            })
-            put("network", JSONObject().apply {
-                put("type", snapshot.networkType)
-                put("validated", snapshot.networkValidated)
-                put("metered", snapshot.networkMetered)
-            })
-            put("audio", JSONObject().apply {
-                put("volume", snapshot.volumeCurrent)
-                put("volume_max", snapshot.volumeMax)
-                put("ringer_mode", snapshot.ringerMode)
-                put("music_active", snapshot.musicActive)
-            })
-            put("display", JSONObject().apply {
-                put("width_px", snapshot.screenWidthPx)
-                put("height_px", snapshot.screenHeightPx)
-                put("density_dpi", snapshot.densityDpi)
-            })
-            put("power", JSONObject().apply {
-                put("power_save_mode", snapshot.powerSaveMode)
-                put("thermal_status", snapshot.thermalStatus ?: JSONObject.NULL)
-            })
-            put("uptime_millis", snapshot.uptimeMillis)
-            put("uptime", manager.formatDuration(snapshot.uptimeMillis))
-            put("time_zone", snapshot.timeZoneId)
-            put("locale", snapshot.locale)
-        }
-    }
-
-    private fun smartHomeDeviceToJson(device: SmartHomeDevice): JSONObject = JSONObject().apply {
-        put("device_id", device.id)
-        put("name", device.name)
-        put("label", device.label)
-        put("display_name", device.displayName)
-        put("room", device.room)
-        put("manufacturer", device.manufacturer)
-        put("device_type", device.deviceType)
-        put("capabilities", device.capabilities)
-    }
-
-    private fun smartHomeSceneToJson(scene: SmartHomeScene): JSONObject = JSONObject().apply {
-        put("scene_id", scene.id)
-        put("name", scene.name)
-    }
-
-    private fun smartHomeStatusToJson(status: SmartHomeStatus): JSONObject = JSONObject().apply {
-        put("device", smartHomeDeviceToJson(status.device))
-        put("summary", status.summary)
-        put("status", status.raw)
-    }
-
-    private fun putScheduleSuccess(result: JSONObject, schedule: Schedule, manager: ScheduleManager, message: String) {
-        result.put("success", true)
-        result.put("schedule_id", schedule.id)
-        result.put("schedule", scheduleToJson(schedule, manager))
-        result.put("message", message)
-    }
-
     /**
      * Executes a tool call from Gemini. Called both from the direct onToolCall path
      * (when owner is already verified) and from processPendingToolCalls (after verification completes).
@@ -2000,17 +1666,8 @@ class JarvisConversationService : Service() {
                     if (!isActive) return@withLock
                     isExecutingTool = true
                     try {
-                        withTimeout(toolTimeoutMs(name)) {
+                        withTimeout(automationToolTimeoutMs()) {
                             val app = application as? JarvisApp ?: return@withTimeout
-
-                if (!isWakeAuthorizedForCurrentTurn && !isAutonomousTaskRunning && name != "go_to_background") {
-                    Log.w("JarvisService", "Tool '$name' refused: current turn did not include the Jarvis wake word.")
-                    liveWebSocket?.sendToolResponse(callId, name, JSONObject().apply {
-                        put("success", false)
-                        put("message", "REFUSED: The user did not say 'Jarvis' in this turn. Do not act or reply. Wait until the user addresses you as Jarvis.")
-                    })
-                    return@withTimeout
-                }
 
                 hasExecutedCommandInCurrentTurn = true
                 lastCommandExecutionTime = System.currentTimeMillis()
@@ -2703,380 +2360,6 @@ class JarvisConversationService : Service() {
                         result.put("message", "Screen inspected successfully.")
                     }
 
-                    "get_person_info" -> {
-                        val personName = args.optString("name", "").trim()
-                        val person = if (personName.isBlank()) null else app.memoryManager.findPerson(personName)
-                        if (person != null) {
-                            result.put("success", true)
-                            result.put("person", app.memoryManager.describePerson(person))
-                            result.put("message", "Private details retrieved for ${person.name}.")
-                            result.put("system_directive", "Answer the user using only these saved private details. Do not mention the tool or that the details are stored in a vault.")
-                        } else {
-                            result.put("success", false)
-                            result.put("message", "No saved private details found for '$personName'.")
-                        }
-                    }
-
-                    "create_schedule", "add_schedule", "schedule_task" -> {
-                        val manager = app.scheduleManager
-                        val title = args.optString("title", "").trim()
-                        if (title.isBlank()) {
-                            result.put("success", false)
-                            result.put("message", "A schedule title is required.")
-                        } else {
-                            val description = args.optString("description", "").trim()
-                            val time = parseScheduleTimeArg(args)
-                            val days = parseScheduleDaysArg(args)
-                            val triggerAt = if (args.has("trigger_at_millis")) {
-                                args.optLong("trigger_at_millis", 0L)
-                            } else 0L
-                            val oneTime = args.optBoolean("one_time", false)
-                            val enabled = if (args.has("enabled")) args.optBoolean("enabled", true) else true
-                            val timeZoneInput = parseScheduleTimeZoneArg(args)
-
-                            var schedule: Schedule? = null
-                            var scheduleError: String? = null
-                            try {
-                                val normalizedZone = manager.normalizeTimeZoneId(timeZoneInput)
-                                val zone = manager.timeZoneFor(normalizedZone)
-                                schedule = when {
-                                    triggerAt > 0L -> manager.addOneTimeSchedule(
-                                        title, description, triggerAt, normalizedZone
-                                    )
-                                    oneTime && time != null -> {
-                                        nextMatchingTrigger(time.first, time.second, days, zone)?.let { next ->
-                                            manager.addOneTimeSchedule(title, description, next, normalizedZone)
-                                        }
-                                    }
-                                    time != null -> manager.addSchedule(
-                                        title = title,
-                                        description = description,
-                                        hour = time.first,
-                                        minute = time.second,
-                                        daysOfWeek = days ?: ScheduleManager.ALL_DAYS,
-                                        isEnabled = enabled,
-                                        timeZoneId = normalizedZone
-                                    )
-                                    else -> null
-                                }
-                            } catch (e: IllegalArgumentException) {
-                                scheduleError = e.message ?: "Invalid time zone."
-                            }
-
-                            if (schedule != null) {
-                                val zone = manager.timeZoneFor(schedule)
-                                val next = manager.getNextTriggerMillis(schedule)
-                                val nextText = next?.let {
-                                    " Next trigger: ${formatScheduleDateTime(it, zone)}."
-                                }.orEmpty()
-                                putScheduleSuccess(
-                                    result,
-                                    schedule,
-                                    manager,
-                                    "Created schedule ${describeSchedule(schedule, manager)}.$nextText"
-                                )
-                            } else if (scheduleError != null) {
-                                result.put("success", false)
-                                result.put("message", scheduleError)
-                            } else {
-                                result.put("success", false)
-                                result.put("message", "Please provide a valid hour/minute, time, or trigger_at_millis for the schedule.")
-                            }
-                        }
-                    }
-
-                    "list_schedules" -> {
-                        val manager = app.scheduleManager
-                        val includeDisabled = if (args.has("include_disabled")) {
-                            args.optBoolean("include_disabled", true)
-                        } else true
-                        val limit = args.optInt("limit", 50).coerceIn(1, 200)
-                        val schedules = manager.getSchedules()
-                            .filter { includeDisabled || it.isEnabled }
-                            .sortedBy { manager.getNextTriggerMillis(it) ?: Long.MAX_VALUE }
-                            .take(limit)
-                        result.put("success", true)
-                        result.put("count", schedules.size)
-                        result.put("schedules", schedules.map { scheduleToJson(it, manager) })
-                        result.put(
-                            "message",
-                            if (schedules.isEmpty()) {
-                                "You have no saved schedules."
-                            } else {
-                                "Your schedules: " + schedules.joinToString("; ") { describeSchedule(it, manager) } + "."
-                            }
-                        )
-                    }
-
-                    "update_schedule", "edit_schedule" -> {
-                        val manager = app.scheduleManager
-                        val scheduleId = args.optLong("schedule_id", -1L)
-                        val existing = if (scheduleId > 0L) manager.getSchedule(scheduleId) else null
-                        if (existing == null) {
-                            result.put("success", false)
-                            result.put("message", "Schedule not found. Call list_schedules to get the correct schedule_id.")
-                        } else {
-                            val newTitle = if (args.has("title")) args.optString("title", "") else null
-                            val newDescription = if (args.has("description")) args.optString("description", "") else null
-                            val time = parseScheduleTimeArg(args)
-                            val days = parseScheduleDaysArg(args)
-                            val enabled = if (args.has("enabled")) args.optBoolean("enabled", existing.isEnabled) else null
-                            val triggerAt = if (args.has("trigger_at_millis")) {
-                                args.optLong("trigger_at_millis", 0L)
-                            } else 0L
-                            val hasTimeZone = args.has("time_zone") || args.has("time_zone_id")
-                            val timeZoneInput = parseScheduleTimeZoneArg(args)
-
-                            var updated: Schedule? = null
-                            var updateError: String? = null
-                            try {
-                                val normalizedZone = if (hasTimeZone) {
-                                    manager.normalizeTimeZoneId(timeZoneInput)
-                                } else null
-
-                                updated = manager.updateSchedule(
-                                    id = scheduleId,
-                                    title = newTitle,
-                                    description = newDescription,
-                                    hour = time?.first,
-                                    minute = time?.second,
-                                    daysOfWeek = days,
-                                    isEnabled = enabled
-                                )
-
-                                if (hasTimeZone) {
-                                    updated = manager.setTimeZone(scheduleId, normalizedZone)
-                                }
-
-                                val shouldMoveOneTime = triggerAt > 0L ||
-                                    (args.optBoolean("one_time", false) && time != null) ||
-                                    (existing.oneTimeAt != null && time != null)
-                                if (shouldMoveOneTime) {
-                                    val effective = updated ?: existing
-                                    val zone = manager.timeZoneFor(effective)
-                                    val target = if (triggerAt > 0L) {
-                                        triggerAt
-                                    } else {
-                                        time?.let {
-                                            nextMatchingTrigger(
-                                                it.first,
-                                                it.second,
-                                                days ?: effective.daysOfWeek,
-                                                zone
-                                            )
-                                        } ?: 0L
-                                    }
-                                    if (target > 0L) {
-                                        updated = manager.rescheduleAt(scheduleId, target)
-                                    }
-                                }
-                            } catch (e: IllegalArgumentException) {
-                                updateError = e.message ?: "Invalid time zone."
-                            }
-
-                            if (updated != null) {
-                                putScheduleSuccess(
-                                    result,
-                                    updated,
-                                    manager,
-                                    "Updated schedule ${describeSchedule(updated, manager)}."
-                                )
-                            } else if (updateError != null) {
-                                result.put("success", false)
-                                result.put("message", updateError)
-                            } else {
-                                result.put("success", false)
-                                result.put("message", "Could not update the schedule.")
-                            }
-                        }
-                    }
-
-                    "delete_schedule", "remove_schedule" -> {
-                        val manager = app.scheduleManager
-                        val scheduleId = args.optLong("schedule_id", -1L)
-                        val schedule = if (scheduleId > 0L) manager.getSchedule(scheduleId) else null
-                        if (schedule == null) {
-                            result.put("success", false)
-                            result.put("message", "Schedule not found. Call list_schedules to get the correct schedule_id.")
-                        } else {
-                            manager.deleteSchedule(scheduleId)
-                            result.put("success", true)
-                            result.put("schedule_id", scheduleId)
-                            result.put("message", "Deleted schedule \"${schedule.title}\".")
-                        }
-                    }
-
-                    "toggle_schedule", "set_schedule_enabled" -> {
-                        val manager = app.scheduleManager
-                        val scheduleId = args.optLong("schedule_id", -1L)
-                        val existing = if (scheduleId > 0L) manager.getSchedule(scheduleId) else null
-                        if (existing == null) {
-                            result.put("success", false)
-                            result.put("message", "Schedule not found. Call list_schedules to get the correct schedule_id.")
-                        } else {
-                            val enabled = if (args.has("enabled")) {
-                                args.optBoolean("enabled", !existing.isEnabled)
-                            } else !existing.isEnabled
-                            val updated = manager.setEnabled(scheduleId, enabled)
-                            if (updated != null) {
-                                putScheduleSuccess(
-                                    result,
-                                    updated,
-                                    manager,
-                                    if (enabled) {
-                                        "Resumed schedule ${describeSchedule(updated, manager)}."
-                                    } else {
-                                        "Paused schedule \"${updated.title}\"."
-                                    }
-                                )
-                            } else {
-                                result.put("success", false)
-                                result.put("message", "Could not update the schedule state.")
-                            }
-                        }
-                    }
-
-                    "snooze_schedule" -> {
-                        val manager = app.scheduleManager
-                        val scheduleId = args.optLong("schedule_id", -1L)
-                        val minutes = args.optInt("minutes", 10).coerceIn(1, 1_440)
-                        val updated = if (scheduleId > 0L) manager.snoozeSchedule(scheduleId, minutes) else null
-                        if (updated != null) {
-                            val snoozedUntil = updated.snoozeAt
-                            putScheduleSuccess(
-                                result,
-                                updated,
-                                manager,
-                                "Snoozed \"${updated.title}\" for $minutes minutes" +
-                                    (snoozedUntil?.let {
-                                        ". It will fire again at ${formatScheduleDateTime(it, manager.timeZoneFor(updated))}."
-                                    } ?: ".")
-                            )
-                        } else {
-                            result.put("success", false)
-                            result.put("message", "Schedule not found. Call list_schedules to get the correct schedule_id.")
-                        }
-                    }
-
-                    "delete_all_schedules", "clear_schedules" -> {
-                        val manager = app.scheduleManager
-                        val count = manager.getSchedules().size
-                        manager.deleteAllSchedules()
-                        result.put("success", true)
-                        result.put("deleted_count", count)
-                        result.put("message", if (count > 0) "Deleted all $count schedules." else "There were no schedules to delete.")
-                    }
-
-                    "get_device_intelligence", "device_status", "get_device_status" -> {
-                        val manager = app.deviceIntelligenceManager
-                        val snapshot = manager.snapshot()
-                        result.put("success", true)
-                        result.put("device", deviceSnapshotToJson(snapshot, manager))
-                        result.put("summary", manager.summary())
-                        result.put("message", manager.summary())
-                    }
-
-                    "list_smart_home_devices", "smart_home_devices", "list_smart_things_devices" -> {
-                        val manager = app.smartHomeManager
-                        if (!manager.isConfigured()) {
-                            result.put("success", false)
-                            result.put("message", "SmartThings is not connected. Add a personal access token in Settings > Smart Home & SmartThings.")
-                        } else {
-                            try {
-                                val devices = manager.listDevices().getOrThrow()
-                                val scenes = manager.listScenes().getOrDefault(emptyList())
-                                result.put("success", true)
-                                result.put("device_count", devices.size)
-                                result.put("scene_count", scenes.size)
-                                result.put("devices", devices.map(::smartHomeDeviceToJson))
-                                result.put("scenes", scenes.map(::smartHomeSceneToJson))
-                                val deviceText = if (devices.isEmpty()) {
-                                    "No SmartThings devices found."
-                                } else {
-                                    "SmartThings devices: " + devices.take(30).joinToString(", ") {
-                                        it.displayName + if (it.room.isNotBlank()) " (${it.room})" else ""
-                                    } + "."
-                                }
-                                val sceneText = if (scenes.isEmpty()) {
-                                    ""
-                                } else {
-                                    " Scenes: " + scenes.joinToString(", ") { it.name } + "."
-                                }
-                                result.put("message", deviceText + sceneText)
-                            } catch (e: Exception) {
-                                result.put("success", false)
-                                result.put("message", e.message ?: "Could not load SmartThings devices.")
-                            }
-                        }
-                    }
-
-                    "get_smart_home_status", "smart_home_status", "get_smart_things_status" -> {
-                        val manager = app.smartHomeManager
-                        val deviceQuery = args.optString("device", "").trim()
-                        if (!manager.isConfigured()) {
-                            result.put("success", false)
-                            result.put("message", "SmartThings is not connected. Add a personal access token in Settings > Smart Home & SmartThings.")
-                        } else if (deviceQuery.isBlank()) {
-                            result.put("success", false)
-                            result.put("message", "Specify the smart-home device whose status you want.")
-                        } else {
-                            try {
-                                val status = manager.getStatus(deviceQuery).getOrThrow()
-                                result.put("success", true)
-                                result.put("device", smartHomeDeviceToJson(status.device))
-                                result.put("status", status.raw)
-                                result.put("summary", status.summary)
-                                result.put("message", status.summary)
-                            } catch (e: Exception) {
-                                result.put("success", false)
-                                result.put("message", e.message ?: "Could not read the SmartThings device status.")
-                            }
-                        }
-                    }
-
-                    "control_smart_home_device", "smart_home_control", "control_smart_things_device" -> {
-                        val manager = app.smartHomeManager
-                        val deviceQuery = args.optString("device", "").trim()
-                        val action = args.optString("action", "").trim()
-                        val value = if (args.has("value")) args.optString("value", "").trim() else null
-                        if (!manager.isConfigured()) {
-                            result.put("success", false)
-                            result.put("message", "SmartThings is not connected. Add a personal access token in Settings > Smart Home & SmartThings.")
-                        } else if (deviceQuery.isBlank() || action.isBlank()) {
-                            result.put("success", false)
-                            result.put("message", "A smart-home device and action are required.")
-                        } else {
-                            try {
-                                val message = manager.controlDevice(deviceQuery, action, value).getOrThrow()
-                                result.put("success", true)
-                                result.put("message", message)
-                            } catch (e: Exception) {
-                                result.put("success", false)
-                                result.put("message", e.message ?: "Could not control the SmartThings device.")
-                            }
-                        }
-                    }
-
-                    "run_smart_home_scene", "run_smart_things_scene", "smart_home_scene" -> {
-                        val manager = app.smartHomeManager
-                        val sceneQuery = args.optString("scene", "").trim()
-                        if (!manager.isConfigured()) {
-                            result.put("success", false)
-                            result.put("message", "SmartThings is not connected. Add a personal access token in Settings > Smart Home & SmartThings.")
-                        } else if (sceneQuery.isBlank()) {
-                            result.put("success", false)
-                            result.put("message", "Specify the SmartThings scene to run.")
-                        } else {
-                            try {
-                                val message = manager.runScene(sceneQuery).getOrThrow()
-                                result.put("success", true)
-                                result.put("message", message)
-                            } catch (e: Exception) {
-                                result.put("success", false)
-                                result.put("message", e.message ?: "Could not run the SmartThings scene.")
-                            }
-                        }
-                    }
 
                     else -> {
                         Log.w("JarvisService", "Unknown toolCall name: $name")
@@ -3429,12 +2712,6 @@ class JarvisConversationService : Service() {
         } else if ((clean.contains("turning off") || clean.contains("turned off") || clean.contains("torch off") || clean.contains("flash off") || ((clean.contains("already off") || clean.contains("already turned off")) && isHardwareTorchOn)) && (clean.contains("flash") || clean.contains("torch") || clean.contains("it"))) {
             command = com.jarvis.app.automation.command.JarvisCommand.Flash(false)
             matchSource = "ASSISTANT_FLASH_OFF"
-        } else if ((clean.contains("starting camera") || clean.contains("camera is on") || clean.contains("turning on camera") || clean.contains("camera feed on") || clean.contains("opening camera feed")) && !clean.contains("opening camera app")) {
-            command = com.jarvis.app.automation.command.JarvisCommand.Camera(true)
-            matchSource = "ASSISTANT_CAMERA_ON"
-        } else if (clean.contains("stopping camera") || clean.contains("camera is off") || clean.contains("turning off camera") || clean.contains("camera feed off") || clean.contains("closing camera feed")) {
-            command = com.jarvis.app.automation.command.JarvisCommand.Camera(false)
-            matchSource = "ASSISTANT_CAMERA_OFF"
         }
 
         // --- 2. Brightness ---
@@ -3652,9 +2929,6 @@ class JarvisConversationService : Service() {
         val prefs = (application as? JarvisApp)?.preferences
         val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 30_000L
         isCurrentTurnOwnerVoiceVerified = prefs == null || !prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile() || isLeaseActive
-        isWakeAuthorizedForCurrentTurn = false
-        allowFirstTurnWithoutWakeWord = false
-        pendingWakeCommand = null
         pendingToolCalls.clear()
         synchronized(currentUtteranceAudioStream) { currentUtteranceAudioStream.reset() }
     }
@@ -3662,7 +2936,6 @@ class JarvisConversationService : Service() {
     private fun stopActiveConversation() {
         inactivityJob?.cancel()
         inactivityJob = null
-        com.jarvis.app.vision.CameraCaptureManager.getInstance().stopCapture()
         cancelAllActiveTools()
         com.jarvis.app.automation.agent.AgentTaskEngine.resetForSession()
         _isSessionOn.value = false
@@ -3759,9 +3032,9 @@ class JarvisConversationService : Service() {
 
         try {
             standbyActivatedTime = System.currentTimeMillis()
-            // Free-form recognition so a single utterance like "Jarvis, turn on the TV"
-            // can wake Jarvis and carry the command through to the live session.
-            val rec = Recognizer(model, 16000.0f)
+            // Phrase grammar: allow single-word "jarvis", multi-syllable wake phrases, and [unk]
+            val grammar = "[\"jarvis\", \"hey jarvis\", \"hi jarvis\", \"hello jarvis\", \"ok jarvis\", \"okay jarvis\", \"wake up jarvis\", \"sun jarvis\", \"suno jarvis\", \"jarvis jarvis\", \"[unk]\"]"
+            val rec = Recognizer(model, 16000.0f, grammar)
             rec.setWords(true)
             val spkModel = VoskModelManager.speakerModel
             if (spkModel != null) {
@@ -3771,7 +3044,7 @@ class JarvisConversationService : Service() {
             val service = SpeechService(rec, 16000.0f)
             service.startListening(voskListener)
             voskSpeechService = service
-            Log.i("JarvisService", "Vosk wake-word listening active (free-form; requires 'jarvis')")
+            Log.i("JarvisService", "Vosk wake-word listening active (strict multi-syllable phrase grammar)")
         } catch (e: Exception) {
             Log.e("JarvisService", "Failed to start Vosk SpeechService: ${e.message}", e)
             try {
@@ -3823,7 +3096,6 @@ class JarvisConversationService : Service() {
         "ok jarvis",
         "okay jarvis",
         "wake up jarvis",
-        "jarvis wake up",
         "sun jarvis",
         "suno jarvis",
         "jarvis jarvis"
@@ -3929,7 +3201,7 @@ class JarvisConversationService : Service() {
             }
 
             Log.i("JarvisService", "Vosk confirmed wake word: '$cleanPhrase' (conf=$avgConf, duration=${duration}s)")
-            onWakeWordDetected(extractWakeCommand(cleanPhrase))
+            onWakeWordDetected()
         } catch (e: Exception) {
             Log.e("JarvisService", "Error in checkVoskHypothesis: ${e.message}")
         }
@@ -3975,9 +3247,8 @@ class JarvisConversationService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun onWakeWordDetected(command: String? = null) {
+    private fun onWakeWordDetected() {
         if (!_isStandby.value) return
-        pendingWakeCommand = command?.trim()?.takeIf { it.isNotBlank() }
         requestAudioDuckFocus()
         vibrateBriefly()
         com.jarvis.app.audio.JarvisSoundEffects.playWakeSound()
@@ -3987,120 +3258,7 @@ class JarvisConversationService : Service() {
         hasSpeechInCurrentUtterance = false
         hasSignalledUtteranceEnd = false
         serviceScope.launch { _wakeEvents.emit(Unit) }
-        if (!com.jarvis.app.NetworkManager(this).isOnline()) {
-            Log.i("JarvisService", "Offline detected after wake; starting local family Q&A listener")
-            pendingWakeCommand = null
-            startOfflineFamilyListening()
-            return
-        }
         beginActiveConversation(wakeTriggered = true)
-    }
-
-    private fun startOfflineFamilyListening() {
-        if (offlineQaService != null) return
-        offlineQaHandled = false
-        val model = VoskModelManager.teluguModel
-        if (model == null) {
-            speakWithTts("Offline family answers are still loading. Please try again in a moment.")
-            serviceScope.launch {
-                delay(2500)
-                enterStandby(announce = false)
-            }
-            return
-        }
-        try {
-            val recognizer = Recognizer(model, 16000.0f)
-            recognizer.setWords(true)
-            val service = SpeechService(recognizer, 16000.0f)
-            offlineQaService = service
-            service.startListening(offlineQaListener)
-            Log.i("JarvisService", "Offline Telugu family Q&A listening active")
-        } catch (e: Exception) {
-            Log.e("JarvisService", "Failed to start offline family Q&A listener: ${e.message}", e)
-            stopOfflineFamilyListening()
-            speakWithTts("Offline family answers are unavailable right now.")
-            serviceScope.launch {
-                delay(2500)
-                enterStandby(announce = false)
-            }
-        }
-    }
-
-    private fun stopOfflineFamilyListening() {
-        try {
-            offlineQaService?.stop()
-        } catch (e: Exception) {
-            Log.e("JarvisService", "Error stopping offline family Q&A listener: ${e.message}")
-        }
-        offlineQaService = null
-    }
-
-    private val offlineQaListener = object : VoskRecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = Unit
-
-        override fun onResult(hypothesis: String?) {
-            handleOfflineFamilyResult(hypothesis)
-        }
-
-        override fun onFinalResult(hypothesis: String?) {
-            handleOfflineFamilyResult(hypothesis)
-        }
-
-        override fun onError(exception: Exception?) {
-            Log.e("JarvisService", "Offline family Q&A error: ${exception?.message}")
-            if (!offlineQaHandled) {
-                offlineQaHandled = true
-                stopOfflineFamilyListening()
-                speakWithTts("Sorry, I could not hear you clearly. Please try again.")
-                serviceScope.launch {
-                    delay(2000)
-                    enterStandby(announce = false)
-                }
-            }
-        }
-
-        override fun onTimeout() {
-            if (!offlineQaHandled) {
-                offlineQaHandled = true
-                stopOfflineFamilyListening()
-                serviceScope.launch { enterStandby(announce = false) }
-            }
-        }
-    }
-
-    private fun handleOfflineFamilyResult(hypothesisJson: String?) {
-        if (offlineQaHandled || hypothesisJson.isNullOrBlank()) return
-        val spokenText = try {
-            JSONObject(hypothesisJson).optString("text", "").trim()
-        } catch (_: Exception) {
-            ""
-        }
-        if (spokenText.isBlank() || spokenText == "[unk]") return
-
-        offlineQaHandled = true
-        stopOfflineFamilyListening()
-        Log.i("JarvisService", "Offline family query: '$spokenText'")
-
-        val answer = com.jarvis.app.util.FamilyKnowledge.answer(spokenText)
-            ?: "Sorry, offline lo family details matrame cheppagalanu. Please ask about your family members."
-        JarvisApp.instance.chatRepository.addTurn(spokenText, answer)
-
-        val engine = tts
-        if (engine != null && isTtsReady && !preferences.isSilentExecutionMode) {
-            try {
-                engine.setLanguage(Locale.US)
-                engine.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "family_offline_${System.currentTimeMillis()}")
-                Log.i("JarvisService", "Offline family answer spoken: ${answer.take(100)}")
-            } catch (e: Exception) {
-                Log.e("JarvisService", "Offline family TTS failed: ${e.message}")
-            }
-        }
-
-        val standbyDelay = (answer.length * 55L).coerceIn(3000L, 15000L)
-        serviceScope.launch {
-            delay(standbyDelay)
-            enterStandby(announce = false)
-        }
     }
 
     private fun vibrateBriefly() {
@@ -4176,10 +3334,6 @@ class JarvisConversationService : Service() {
             voskSpeechService?.stop()
         } catch (_: Exception) {}
         voskSpeechService = null
-        try {
-            offlineQaService?.stop()
-        } catch (_: Exception) {}
-        offlineQaService = null
         releaseWakeLock()
         serviceScope.cancel()
         if (activeInstance === this) activeInstance = null
@@ -4190,30 +3344,8 @@ class JarvisConversationService : Service() {
     // Command and Call Helpers
     // ---------------------------------------------------------------------
 
-    private fun containsWakeWord(text: String): Boolean =
-        containsPhrase(text.lowercase(Locale.ROOT), "jarvis")
-
-    private fun extractWakeCommand(phrase: String): String? {
-        var command = phrase.lowercase(Locale.ROOT)
-        for (wake in VALID_WAKE_PHRASES.sortedByDescending { it.length }) {
-            command = command.replace(
-                Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(wake) + "(?![\\p{L}\\p{N}])"),
-                " "
-            )
-        }
-        command = command.replace(Regex("\\bjarvis\\b"), " ")
-        command = command.replace(Regex("\\s+"), " ").trim()
-        if (command.isEmpty()) return null
-        if (command in setOf("wake up", "wakeup", "wake", "up")) return null
-        return command
-    }
-
     private fun isExplicitStandbyCommand(text: String): Boolean {
         val clean = text.lowercase(Locale.ROOT).trim()
-        if (clean == "sleep" || clean == "jarvis sleep" || clean == "sleep jarvis" ||
-            clean == "jarvis go to sleep" || clean == "go to sleep jarvis") {
-            return true
-        }
         val patterns = listOf(
             "go to background", "go background", "go in background", "go in the background",
             "background me jao", "background mein jao", "send to background", "move to background",

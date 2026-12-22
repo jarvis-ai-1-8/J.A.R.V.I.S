@@ -11,11 +11,13 @@ import kotlin.system.exitProcess
  * JARVIS ASSISTANT — SECURITY MODULE
  * Developer       : Balaram Reddy
  * Copyright © 2026: Balaram Reddy. All Rights Reserved.
+ * GitHub          : https://github.com/techgptx/Playlist
  */
 object SecurityManager {
 
     const val DEVELOPER_NAME    = "Balaram Reddy"
     const val COPYRIGHT_NOTICE  = "Copyright © 2026 Balaram Reddy. All Rights Reserved."
+    const val GITHUB_REPO       = "https://github.com/techgptx/Playlist"
     const val LICENSE_NAME      = "TAMCL v1.0 — Content creators MUST credit Balaram Reddy"
 
     private const val EXPECTED_PACKAGE = "com.jarvis.app"
@@ -32,7 +34,7 @@ object SecurityManager {
                 "This is an unauthorised clone of the JARVIS app by $DEVELOPER_NAME.\n\n" +
                 "Original: $EXPECTED_PACKAGE\n" +
                 "Found   : ${context.packageName}\n\n" +
-                "The app will now close. Please use the official version."
+                "The app will now close. Please download the official version from:\n$GITHUB_REPO"
             )
         }
     }
@@ -50,7 +52,8 @@ object SecurityManager {
                 context,
                 "Tampered APK Detected",
                 "This APK has been re-signed or modified.\n\n" +
-                "$DEVELOPER_NAME only distributes APKs signed with the original certificate."
+                "$DEVELOPER_NAME only distributes APKs signed with the original certificate.\n\n" +
+                "Download the official APK from:\n$GITHUB_REPO"
             )
         }
     }

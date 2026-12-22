@@ -40,7 +40,7 @@ class PersonaActivity : AppCompatActivity() {
         val initialPersona = when (current) {
             GeminiConstants.PERSONALITY_GIRLFRIEND -> GeminiConstants.PERSONALITY_GIRLFRIEND
             GeminiConstants.PERSONALITY_BOYFRIEND -> GeminiConstants.PERSONALITY_BOYFRIEND
-            GeminiConstants.PERSONALITY_REDDY -> GeminiConstants.PERSONALITY_REDDY
+            GeminiConstants.PERSONALITY_TECHGPT_X -> GeminiConstants.PERSONALITY_TECHGPT_X
             else -> GeminiConstants.PERSONALITY_ASSISTANT
         }
         selectPersona(initialPersona, updateVoiceDefault = false)
@@ -70,8 +70,8 @@ class PersonaActivity : AppCompatActivity() {
             selectPersona(GeminiConstants.PERSONALITY_BOYFRIEND, updateVoiceDefault = true)
         }
 
-        binding.cardPersonaReddy.setOnClickListener {
-            selectPersona(GeminiConstants.PERSONALITY_REDDY, updateVoiceDefault = true)
+        binding.cardPersonaTechGpt.setOnClickListener {
+            selectPersona(GeminiConstants.PERSONALITY_TECHGPT_X, updateVoiceDefault = true)
         }
 
         binding.btnActivatePersona.setOnClickListener {
@@ -85,13 +85,13 @@ class PersonaActivity : AppCompatActivity() {
         binding.rbSelectJarvis.isChecked = (personaKey == GeminiConstants.PERSONALITY_ASSISTANT)
         binding.rbSelectGirlfriend.isChecked = (personaKey == GeminiConstants.PERSONALITY_GIRLFRIEND)
         binding.rbSelectBoyfriend.isChecked = (personaKey == GeminiConstants.PERSONALITY_BOYFRIEND)
-        binding.rbSelectReddy.isChecked = (personaKey == GeminiConstants.PERSONALITY_REDDY)
+        binding.rbSelectTechGpt.isChecked = (personaKey == GeminiConstants.PERSONALITY_TECHGPT_X)
 
         if (updateVoiceDefault) {
             when (personaKey) {
                 GeminiConstants.PERSONALITY_GIRLFRIEND -> selectVoice("Aoede")
                 GeminiConstants.PERSONALITY_BOYFRIEND -> selectVoice("Fenrir")
-                GeminiConstants.PERSONALITY_REDDY -> selectVoice("Puck")
+                GeminiConstants.PERSONALITY_TECHGPT_X -> selectVoice("Puck")
                 else -> selectVoice("Charon")
             }
         }
@@ -103,7 +103,7 @@ class PersonaActivity : AppCompatActivity() {
         val persona = when (currentSelectedPersona) {
             GeminiConstants.PERSONALITY_GIRLFRIEND -> "Pari"
             GeminiConstants.PERSONALITY_BOYFRIEND -> "Kabir"
-            GeminiConstants.PERSONALITY_REDDY -> "REDDY"
+            GeminiConstants.PERSONALITY_TECHGPT_X -> "TechGPT X"
             else -> "Jarvis Pro"
         }
         val operator = binding.etUserName.text?.toString()?.trim().takeUnless { it.isNullOrBlank() } ?: "Balaram Reddy"
@@ -147,7 +147,7 @@ class PersonaActivity : AppCompatActivity() {
         val personaDisplayName = when (currentSelectedPersona) {
             GeminiConstants.PERSONALITY_GIRLFRIEND -> "Pari (Girlfriend Mode)"
             GeminiConstants.PERSONALITY_BOYFRIEND -> "Kabir (Boyfriend Mode)"
-            GeminiConstants.PERSONALITY_REDDY -> "REDDY X Neural Core"
+            GeminiConstants.PERSONALITY_TECHGPT_X -> "TechGPT X Neural Core"
             else -> "Jarvis Pro"
         }
 

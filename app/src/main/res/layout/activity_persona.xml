@@ -371,9 +371,9 @@
                     android:focusable="false" />
             </LinearLayout>
 
-            <!-- 4. REDDY'S Mode -->
+            <!-- 4. TechGPT X Mode -->
             <LinearLayout
-                android:id="@+id/cardPersonaReddy"
+                android:id="@+id/cardPersonaTechGpt"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
@@ -394,7 +394,7 @@
                         android:src="@drawable/ic_code_chip"
                         app:tint="#10B981"
                         android:padding="12dp"
-                        android:contentDescription="REDDY'S" />
+                        android:contentDescription="TechGPT X" />
                 </FrameLayout>
 
                 <LinearLayout
@@ -413,7 +413,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="REDDY'S Mode"
+                            android:text="TechGPT X Mode"
                             android:textColor="?attr/themeTextPrimary"
                             android:textSize="16sp"
                             android:fontFamily="sans-serif-medium"
@@ -448,7 +448,7 @@
                 </LinearLayout>
 
                 <RadioButton
-                    android:id="@+id/rbSelectReddy"
+                    android:id="@+id/rbSelectTechGpt"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:clickable="false"
@@ -459,7 +459,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="User Name (Default: BOSS)"
+                android:text="User Name (Default: Balaram Reddy)"
                 android:textColor="?attr/themeTextMuted"
                 android:textSize="13sp"
                 android:fontFamily="sans-serif-medium"
@@ -498,7 +498,7 @@
                         android:id="@+id/etUserName"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:hint="boss"
+                        android:hint="Balaram Reddy"
                         android:text="Balaram Reddy"
                         android:inputType="textPersonName"
                         android:textColor="?attr/themeTextPrimary"

@@ -31,9 +31,12 @@ class PrivacyShieldActivity : AppCompatActivity() {
         }
 
         binding.btnJoinInstagram.setOnClickListener {
-            openUrl("https://www.instagram.com/_virat_ion_")
+            openUrl("https://www.instagram.com/techgptx.ai")
         }
 
+        binding.btnJoinYoutube.setOnClickListener {
+            openUrl("https://youtube.com/@TechGptX")
+        }
     }
 
     private fun openUrl(url: String) {
