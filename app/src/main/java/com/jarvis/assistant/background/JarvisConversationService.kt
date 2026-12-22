@@ -165,6 +165,7 @@ class JarvisConversationService : Service() {
         }
 
         val isScreenSharing: StateFlow<Boolean> = com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing
+        val isCameraActive: StateFlow<Boolean> = com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing
 
         fun elevateToMediaProjection(): Boolean {
             return activeInstance?.elevateToMediaProjection() == true
@@ -201,10 +202,9 @@ class JarvisConversationService : Service() {
         fun sendImmediateVideoFrame(jpegBytes: ByteArray) {
             val instance = activeInstance ?: return
             val ws = instance.liveWebSocket ?: return
-            // Screen imagery is opt-in. Gemini Live accepts concurrent real-time modalities,
-            // including while a response or tool action is in progress.
-            if (!com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value ||
-                !ws.isSessionReady() || jpegBytes.isEmpty()) return
+            // Camera and screen imagery are opt-in. Gemini Live accepts concurrent real-time
+            // modalities, including while a response or tool action is in progress.
+            if (!isVisualInputActive() || !ws.isSessionReady() || jpegBytes.isEmpty()) return
             ws.sendMediaChunk(jpegBytes)
         }
 
@@ -212,6 +212,38 @@ class JarvisConversationService : Service() {
             com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().stopCapture()
             activeInstance?.demoteFromMediaProjection()
         }
+
+        fun startCameraCapture(context: Context, useFrontCamera: Boolean = false): Boolean {
+            val instance = activeInstance ?: return false
+            if (!liveWebSocketReady(instance)) return false
+
+            val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+            cameraManager.onStartedListener = {
+                activeInstance?.ensureMicrophoneForegroundService()
+            }
+            cameraManager.onStoppedListener = {
+                activeInstance?.ensureMicrophoneForegroundService()
+            }
+            val started = cameraManager.startCapture(context, useFrontCamera) { jpegBytes ->
+                val frameInstance = activeInstance ?: return@startCapture
+                if (frameInstance.canSendVideoFrame()) {
+                    frameInstance.liveWebSocket?.sendMediaChunk(jpegBytes)
+                }
+            }
+            if (started) {
+                instance.ensureMicrophoneForegroundService()
+            }
+            return started
+        }
+
+        fun stopCameraCapture() {
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
+            activeInstance?.ensureMicrophoneForegroundService()
+        }
+
+        private fun isVisualInputActive(): Boolean =
+            com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value ||
+                com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value
 
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
@@ -476,7 +508,10 @@ class JarvisConversationService : Service() {
     /** Real-time video and audio are concurrent input modalities in Gemini Live. */
     fun canSendVideoFrame(): Boolean {
         val ws = liveWebSocket ?: return false
-        return com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value && ws.isSessionReady()
+        val visualInputActive =
+            com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value ||
+                com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value
+        return visualInputActive && ws.isSessionReady()
     }
 
     // --- Standby / wake-word components (Pure Vosk) ---
@@ -588,20 +623,28 @@ class JarvisConversationService : Service() {
         // Robotic system announcements disabled; all speech is handled via natural Gemini Live neural audio.
     }
 
-    private fun ensureMicrophoneForegroundService() {
-        val notification = buildNotification()
-        var combinedTypes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+    private fun currentForegroundServiceTypes(): Int {
+        var types = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         } else {
             0
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
             com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
-            combinedTypes = combinedTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+            types = types or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        }
+        return types
+    }
 
+    private fun ensureMicrophoneForegroundService() {
+        val notification = buildNotification()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val combinedTypes = currentForegroundServiceTypes()
             try {
                 startForeground(NOTIFICATION_ID, notification, combinedTypes)
                 Log.d("JarvisService", "startForeground elevated to types=$combinedTypes")
@@ -623,9 +666,8 @@ class JarvisConversationService : Service() {
     fun elevateToMediaProjection(): Boolean {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val notification = buildNotification()
-            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            val types = currentForegroundServiceTypes() or
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service elevated to include MEDIA_PROJECTION")
@@ -641,8 +683,8 @@ class JarvisConversationService : Service() {
     fun demoteFromMediaProjection() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val notification = buildNotification()
-            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            val types = currentForegroundServiceTypes() and
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION.inv()
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
                 Log.i("JarvisService", "Foreground service demoted from MEDIA_PROJECTION")
@@ -2655,6 +2697,12 @@ class JarvisConversationService : Service() {
         } else if ((clean.contains("turning off") || clean.contains("turned off") || clean.contains("torch off") || clean.contains("flash off") || ((clean.contains("already off") || clean.contains("already turned off")) && isHardwareTorchOn)) && (clean.contains("flash") || clean.contains("torch") || clean.contains("it"))) {
             command = com.jarvis.assistant.automation.command.JarvisCommand.Flash(false)
             matchSource = "ASSISTANT_FLASH_OFF"
+        } else if ((clean.contains("starting camera") || clean.contains("camera is on") || clean.contains("turning on camera") || clean.contains("camera feed on") || clean.contains("opening camera feed")) && !clean.contains("opening camera app")) {
+            command = com.jarvis.assistant.automation.command.JarvisCommand.Camera(true)
+            matchSource = "ASSISTANT_CAMERA_ON"
+        } else if (clean.contains("stopping camera") || clean.contains("camera is off") || clean.contains("turning off camera") || clean.contains("camera feed off") || clean.contains("closing camera feed")) {
+            command = com.jarvis.assistant.automation.command.JarvisCommand.Camera(false)
+            matchSource = "ASSISTANT_CAMERA_OFF"
         }
 
         // --- 2. Brightness ---
@@ -2879,6 +2927,7 @@ class JarvisConversationService : Service() {
     private fun stopActiveConversation() {
         inactivityJob?.cancel()
         inactivityJob = null
+        com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
         cancelAllActiveTools()
         com.jarvis.assistant.automation.agent.AgentTaskEngine.resetForSession()
         _isSessionOn.value = false

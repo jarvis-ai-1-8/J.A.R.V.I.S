@@ -125,8 +125,71 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted: Boolean ->
+        if (isGranted) {
+            startCameraCaptureInternal()
+        } else {
+            Toast.makeText(
+                this,
+                "Camera permission is required for Jarvis to see through the camera.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private var appliedThemeKey: String = ""
     private var appliedCustomHex: String = ""
+
+    fun toggleCamera() {
+        val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+        if (cameraManager.isCapturing.value) {
+            JarvisConversationService.stopCameraCapture()
+            Toast.makeText(this, "Camera stopped.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
+            Toast.makeText(this, "Start Jarvis and wait for LIVE before opening the camera.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!cameraManager.hasCamera(this)) {
+            Toast.makeText(this, "No camera is available on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        startCameraCaptureInternal()
+    }
+
+    private fun startCameraCaptureInternal() {
+        if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
+            Toast.makeText(this, "Start Jarvis and wait for LIVE before opening the camera.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+            JarvisConversationService.stopScreenCapture()
+        }
+        if (!JarvisConversationService.startCameraCapture(this)) {
+            Toast.makeText(this, "Could not start the camera. Check the camera permission and try again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Starting camera…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            delay(2500L)
+            val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+            if (!cameraManager.isCapturing.value) return@launch
+            if (cameraManager.hasReceivedFrame.value) {
+                Toast.makeText(this@MainActivity, "Camera is live. Jarvis can see through the camera.", Toast.LENGTH_LONG).show()
+            } else {
+                JarvisConversationService.stopCameraCapture()
+                Toast.makeText(this@MainActivity, "No camera frames arrived, so the camera was stopped.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     fun toggleScreenShare() {
         if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
@@ -136,6 +199,9 @@ class MainActivity : AppCompatActivity() {
             if (!JarvisConversationService.isSessionOn.value || JarvisConversationService.connectionStatus.value != "LIVE") {
                 Toast.makeText(this, "Start Jarvis and wait for LIVE before sharing your screen.", Toast.LENGTH_LONG).show()
                 return
+            }
+            if (com.jarvis.assistant.vision.CameraCaptureManager.getInstance().isCapturing.value) {
+                JarvisConversationService.stopCameraCapture()
             }
             screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
         }

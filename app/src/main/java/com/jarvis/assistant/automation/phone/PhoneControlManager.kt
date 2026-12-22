@@ -431,6 +431,32 @@ class PhoneControlManager(
         return setFlashlight(!isFlashlightOn)
     }
 
+    fun setCameraStreaming(enabled: Boolean): String {
+        val service = com.jarvis.assistant.background.JarvisConversationService
+        if (!enabled) {
+            service.stopCameraCapture()
+            return "Camera stopped."
+        }
+        if (!service.isSessionOn.value || service.connectionStatus.value != "LIVE") {
+            return "Start Jarvis and wait for LIVE before opening the camera."
+        }
+        val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+        if (!cameraManager.hasCameraPermission(context)) {
+            return "Camera permission is required."
+        }
+        if (!cameraManager.hasCamera(context)) {
+            return "No camera is available on this device."
+        }
+        if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
+            service.stopScreenCapture()
+        }
+        return if (service.startCameraCapture(context)) {
+            "Camera started."
+        } else {
+            "Could not start the camera."
+        }
+    }
+
     private fun findTorchCameraId(): String? {
         return try {
             val ids = cameraManager.cameraIdList

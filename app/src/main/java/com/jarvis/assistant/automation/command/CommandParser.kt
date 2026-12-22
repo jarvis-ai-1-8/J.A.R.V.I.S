@@ -67,6 +67,21 @@ object CommandParser {
 
         val prefix = "^(?:please\\s+|can you\\s+|could you\\s+|just\\s+)?"
 
+        // 3a. Live camera feed (does not launch the camera app; streams camera frames to Jarvis)
+        if (clean.matches(Regex("$prefix(?:start|enable|turn\\s+on|switch\\s+on)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view))?$")) ||
+            clean.matches(Regex("$prefix(?:start|enable)\\s+(?:the\\s+)?(?:camera|webcam)\\s+(?:feed|stream|view)$")) ||
+            clean.matches(Regex("${prefix}camera\\s+(?:on|start|chalu|chalu\\s+karo|on\\s+karo)$")) ||
+            clean == "camera on" || clean == "start camera" || clean == "start the camera"
+        ) {
+            return ParsedCommandResult(JarvisCommand.Camera(true), 0.97f, "CAMERA_ON")
+        }
+        if (clean.matches(Regex("$prefix(?:stop|close|disable|turn\\s+off|switch\\s+off)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view))?$")) ||
+            clean.matches(Regex("${prefix}camera\\s+(?:off|band|band\\s+karo|off\\s+karo)$")) ||
+            clean == "camera off" || clean == "stop camera" || clean == "stop the camera"
+        ) {
+            return ParsedCommandResult(JarvisCommand.Camera(false), 0.97f, "CAMERA_OFF")
+        }
+
         // 3. Flashlight / Torch Commands (Strict Anchoring & Natural Variations across Indian languages)
         val flashWords = "(?:flash\\s*light|flash\\s*lite|flashlight|flash|torch|light|batti)"
         if (clean.matches(Regex("$prefix(?:turn\\s+on|open|enable|switch\\s+on)\\s+(?:the\\s+)?$flashWords$")) ||
