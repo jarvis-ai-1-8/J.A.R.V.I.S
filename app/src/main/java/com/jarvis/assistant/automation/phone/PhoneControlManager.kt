@@ -450,11 +450,18 @@ class PhoneControlManager(
         if (com.jarvis.assistant.vision.ScreenCaptureManager.getInstance().isSharing.value) {
             service.stopScreenCapture()
         }
-        return if (service.startCameraCapture(context)) {
-            "Camera started. I can see through the camera now."
-        } else {
-            "Could not start the camera."
+        val started = service.startCameraCapture(context)
+        if (started) {
+            try {
+                val intent = Intent(context, com.jarvis.assistant.ui.camera.CameraActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // Camera stream is active even if HUD cannot be launched.
+            }
+            return "Camera started. I can see through the camera now."
         }
+        return "Could not start the camera."
     }
 
     fun switchCamera(): String {
@@ -687,21 +694,25 @@ class PhoneControlManager(
             }
         }
 
-        // Special case: Camera
+        // Special case: Camera (Jarvis live camera HUD)
         if (clean == "camera" || clean == "cam" || clean == "open camera" || clean == "open cam") {
-            val cameraIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
             return try {
-                ActivityLauncherHelper.startActivitySafely(context, cameraIntent)
-                "Opening Camera."
+                ActivityLauncherHelper.startActivitySafely(
+                    context,
+                    Intent(context, com.jarvis.assistant.ui.camera.CameraActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                "Opening Jarvis camera."
             } catch (e: Exception) {
-                val pkg = resolveInstalledPackageByName("camera") ?: "com.android.camera"
-                context.packageManager.getLaunchIntentForPackage(pkg)?.let {
-                    ActivityLauncherHelper.startActivitySafely(context, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    return "Opening Camera."
+                try {
+                    val cameraIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ActivityLauncherHelper.startActivitySafely(context, cameraIntent)
+                    "Opening camera."
+                } catch (_: Exception) {
+                    "Failed to open camera."
                 }
-                "Failed to open Camera."
             }
         }
 
