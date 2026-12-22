@@ -451,10 +451,18 @@ class PhoneControlManager(
             service.stopScreenCapture()
         }
         return if (service.startCameraCapture(context)) {
-            "Camera started."
+            "Camera started. I can see through the camera now."
         } else {
             "Could not start the camera."
         }
+    }
+
+    fun switchCamera(): String {
+        return com.jarvis.assistant.background.JarvisConversationService.switchCamera(context)
+    }
+
+    fun askCameraVision(prompt: String): String {
+        return com.jarvis.assistant.background.JarvisConversationService.askCameraVision(prompt)
     }
 
     private fun findTorchCameraId(): String? {

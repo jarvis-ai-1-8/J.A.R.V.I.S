@@ -85,17 +85,28 @@ object CommandParser {
         }
 
         // 3a. Live camera feed (streams camera frames to Jarvis vision)
-        if (clean.matches(Regex("$prefix(?:start|enable|turn\\s+on|switch\\s+on)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view))?$")) ||
-            clean.matches(Regex("$prefix(?:start|enable)\\s+(?:the\\s+)?(?:camera|webcam)\\s+(?:feed|stream|view)$")) ||
+        if (clean.matches(Regex("$prefix(?:what(?:'s| is| do you see)?\\s+)?(?:do you see|can you see|what do you see)(?:\\s+.*)?$")) ||
+            clean == "what do you see" || clean == "what can you see" || clean == "what are you seeing" ||
+            clean == "describe what you see" || clean == "identify this" || clean == "what is this" || clean == "what is that") {
+            return ParsedCommandResult(JarvisCommand.CameraVisionQuery("Describe what you see through the camera right now. Mention objects, people, scene, and any important details."), 0.98f, "CAMERA_VISION_WHAT")
+        }
+        if (clean.matches(Regex("$prefix(?:read\\s+this|read\\s+it|read\\s+the\\s+text|read\\s+what(?:'s| is)\\s+(?:written|on\\s+this|here)).*$")) ||
+            clean == "read this" || clean == "read it" || clean == "read the text" || clean == "scan this text") {
+            return ParsedCommandResult(JarvisCommand.CameraVisionQuery("Read any visible text in the camera view clearly and exactly. If no readable text is visible, say that clearly."), 0.98f, "CAMERA_VISION_READ")
+        }
+        if (clean.matches(Regex("$prefix(?:switch|flip|change|toggle)\\s+(?:the\\s+)?(?:camera|cam)(?:\\s+(?:to\\s+)?(?:front|back|rear|selfie))?$")) ||
+            clean == "switch camera" || clean == "flip camera" || clean == "change camera") {
+            return ParsedCommandResult(JarvisCommand.SwitchCamera, 0.98f, "CAMERA_SWITCH")
+        }
+        if (clean.matches(Regex("$prefix(?:start|enable|turn\\s+on|switch\\s+on)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view|vision))?$")) ||
+            clean.matches(Regex("$prefix(?:start|enable)\\s+(?:the\\s+)?(?:camera|webcam)\\s+(?:feed|stream|view|vision)$")) ||
             clean.matches(Regex("${prefix}camera\\s+(?:on|start|chalu|chalu\\s+karo|on\\s+karo)$")) ||
-            clean == "camera on" || clean == "start camera" || clean == "start the camera"
-        ) {
+            clean == "camera on" || clean == "start camera" || clean == "start the camera" || clean == "open camera vision") {
             return ParsedCommandResult(JarvisCommand.Camera(true), 0.97f, "CAMERA_ON")
         }
-        if (clean.matches(Regex("$prefix(?:stop|close|disable|turn\\s+off|switch\\s+off)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view))?$")) ||
+        if (clean.matches(Regex("$prefix(?:stop|close|disable|turn\\s+off|switch\\s+off)\\s+(?:the\\s+)?camera(?:\\s+(?:feed|stream|view|vision))?$")) ||
             clean.matches(Regex("${prefix}camera\\s+(?:off|band|band\\s+karo|off\\s+karo)$")) ||
-            clean == "camera off" || clean == "stop camera" || clean == "stop the camera"
-        ) {
+            clean == "camera off" || clean == "stop camera" || clean == "stop the camera" || clean == "close camera") {
             return ParsedCommandResult(JarvisCommand.Camera(false), 0.97f, "CAMERA_OFF")
         }
 

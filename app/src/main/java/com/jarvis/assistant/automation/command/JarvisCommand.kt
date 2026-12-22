@@ -13,6 +13,8 @@ sealed class JarvisCommand {
     data class Volume(val level: Int, val isRelative: Boolean = false, val delta: Int = 0) : JarvisCommand()
     data class Flash(val enabled: Boolean) : JarvisCommand()
     data class Camera(val enabled: Boolean) : JarvisCommand()
+    object SwitchCamera : JarvisCommand()
+    data class CameraVisionQuery(val prompt: String) : JarvisCommand()
     data class Remember(val text: String) : JarvisCommand()
     data class Forget(val query: String) : JarvisCommand()
     object WhatDoYouRemember : JarvisCommand()

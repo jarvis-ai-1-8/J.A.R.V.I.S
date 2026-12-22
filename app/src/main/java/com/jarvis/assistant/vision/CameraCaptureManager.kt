@@ -71,6 +71,8 @@ class CameraCaptureManager private constructor() {
 
     private var sensorOrientation = 0
     private var lensFacing = CameraCharacteristics.LENS_FACING_BACK
+    @Volatile
+    private var usingFrontCamera = false
     private var supportsAutoFocus = false
     private var captureWidth = 0
     private var captureHeight = 0
@@ -110,6 +112,8 @@ class CameraCaptureManager private constructor() {
     }
 
     @SuppressLint("MissingPermission")
+    fun isUsingFrontCamera(): Boolean = usingFrontCamera
+
     fun startCapture(
         context: Context,
         useFrontCamera: Boolean = false,
@@ -135,6 +139,7 @@ class CameraCaptureManager private constructor() {
         } else {
             CameraCharacteristics.LENS_FACING_BACK
         }
+        usingFrontCamera = useFrontCamera
 
         val cameraId = try {
             manager.cameraIdList.firstOrNull {

@@ -38,6 +38,8 @@ class CommandExecutor(
             // Phone Controls
             is JarvisCommand.Flash -> phoneManager.setFlashlight(command.enabled)
             is JarvisCommand.Camera -> phoneManager.setCameraStreaming(command.enabled)
+            is JarvisCommand.SwitchCamera -> phoneManager.switchCamera()
+            is JarvisCommand.CameraVisionQuery -> phoneManager.askCameraVision(command.prompt)
             is JarvisCommand.Brightness -> {
                 if (command.isRelative) {
                     phoneManager.adjustBrightness(command.delta > 0)

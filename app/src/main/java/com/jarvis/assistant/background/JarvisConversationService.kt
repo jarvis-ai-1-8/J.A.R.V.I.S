@@ -206,8 +206,32 @@ class JarvisConversationService : Service() {
             val ws = instance.liveWebSocket ?: return
             // Screen/camera imagery is opt-in. Gemini Live accepts concurrent real-time modalities,
             // including while a response or tool action is in progress.
-            if (!isVisualInputActive() || !ws.isSessionReady() || jpegBytes.isEmpty()) return
+            if (!ws.isSessionReady() || jpegBytes.isEmpty()) return
+            if (!isVisualInputActive() && !_cameraVisionUiActive.value) return
+            if (_cameraVisionUiActive.value) lastUiVisionFrame = jpegBytes
             ws.sendMediaChunk(jpegBytes)
+        }
+
+        private val _cameraVisionUiActive = MutableStateFlow(false)
+        val cameraVisionUiActive: StateFlow<Boolean> = _cameraVisionUiActive.asStateFlow()
+        private val _cameraUiCloseSignal = MutableStateFlow(0L)
+        val cameraUiCloseSignal: StateFlow<Long> = _cameraUiCloseSignal.asStateFlow()
+        private val _cameraUiSwitchSignal = MutableStateFlow(0L)
+        val cameraUiSwitchSignal: StateFlow<Long> = _cameraUiSwitchSignal.asStateFlow()
+        @Volatile
+        private var lastUiVisionFrame: ByteArray? = null
+
+        fun requestCameraUiClose() {
+            _cameraUiCloseSignal.value = System.currentTimeMillis()
+        }
+
+        fun requestCameraUiSwitch() {
+            _cameraUiSwitchSignal.value = System.currentTimeMillis()
+        }
+
+        fun setCameraVisionUiActive(active: Boolean) {
+            _cameraVisionUiActive.value = active
+            if (!active) lastUiVisionFrame = null
         }
 
         private fun isVisualInputActive(): Boolean =
@@ -243,6 +267,45 @@ class JarvisConversationService : Service() {
         fun stopCameraCapture() {
             com.jarvis.assistant.vision.CameraCaptureManager.getInstance().stopCapture()
             activeInstance?.ensureMicrophoneForegroundService()
+            requestCameraUiClose()
+        }
+
+        fun askCameraVision(prompt: String): String {
+            val instance = activeInstance ?: return "Jarvis is not active."
+            val ws = instance.liveWebSocket ?: return "Vision session is not ready."
+            if (!ws.isSessionReady()) return "Start Jarvis and wait for LIVE before asking about camera view."
+
+            val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+            val snapshot = cameraManager.captureSnapshotJpeg() ?: lastUiVisionFrame
+            val cameraActive = cameraManager.isCapturing.value || _cameraVisionUiActive.value
+            if (snapshot != null) {
+                ws.sendMediaChunk(snapshot)
+            } else if (!cameraActive) {
+                return "Camera is not active. Say 'start camera' first."
+            }
+
+            ws.sendClientContent(prompt)
+            JarvisApp.instance.chatRepository.addTurn(prompt, "")
+            return "Analyzing camera view."
+        }
+
+        fun switchCamera(context: Context): String {
+            val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
+            if (cameraManager.isCapturing.value) {
+                val useFront = !cameraManager.isUsingFrontCamera()
+                cameraManager.stopCapture()
+                val started = startCameraCapture(context, useFrontCamera = useFront)
+                if (started) {
+                    requestCameraUiSwitch()
+                    return if (useFront) "Switched to front camera." else "Switched to back camera."
+                }
+                return "Could not switch camera."
+            }
+            if (_cameraVisionUiActive.value) {
+                requestCameraUiSwitch()
+                return "Switching camera."
+            }
+            return "Camera is not active."
         }
 
         /** True while a foreground instance of this service exists in any mode. */

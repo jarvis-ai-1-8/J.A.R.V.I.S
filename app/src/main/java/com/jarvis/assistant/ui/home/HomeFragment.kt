@@ -103,10 +103,10 @@ class HomeFragment : Fragment() {
         }
 
         binding.btnCameraQuick.setOnClickListener {
-            (activity as? MainActivity)?.toggleCameraVision()
+            startActivity(Intent(requireContext(), com.jarvis.assistant.ui.camera.CameraActivity::class.java))
         }
         binding.btnCameraQuick.setOnLongClickListener {
-            startActivity(Intent(requireContext(), com.jarvis.assistant.ui.camera.CameraActivity::class.java))
+            (activity as? MainActivity)?.toggleCameraVision()
             true
         }
 
@@ -355,15 +355,20 @@ class HomeFragment : Fragment() {
 
                 launch {
                     val cameraManager = com.jarvis.assistant.vision.CameraCaptureManager.getInstance()
-                    combine(cameraManager.isCapturing, cameraManager.hasReceivedFrame) { active, hasFrame -> active to hasFrame }
-                        .collect { (active, hasFrame) ->
+                    combine(
+                        cameraManager.isCapturing,
+                        cameraManager.hasReceivedFrame,
+                        com.jarvis.assistant.background.JarvisConversationService.cameraVisionUiActive
+                    ) { active, hasFrame, uiActive -> Triple(active, hasFrame, uiActive) }
+                        .collect { (active, hasFrame, uiActive) ->
+                        val on = active || uiActive
                         binding.tvQuickCameraStatus.text = when {
-                            !active -> "Vision off"
-                            !hasFrame -> "Starting…"
+                            !on -> "Vision off"
+                            active && !hasFrame -> "Starting…"
                             else -> "Vision on"
                         }
                         binding.tvQuickCameraStatus.setTextColor(
-                            if (active && hasFrame) Color.parseColor("#10B981")
+                            if (on && (!active || hasFrame)) Color.parseColor("#10B981")
                             else ContextCompat.getColor(requireContext(), R.color.text_subtle)
                         )
                     }
