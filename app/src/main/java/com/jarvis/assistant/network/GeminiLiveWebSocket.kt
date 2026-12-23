@@ -17,6 +17,7 @@ class GeminiLiveWebSocket(
     private val model: String,
     private val voiceName: String,
     private val systemPrompt: String,
+    private val customEndpoint: String = "",
     private val listener: Listener
 ) {
     interface Listener {
@@ -78,7 +79,7 @@ class GeminiLiveWebSocket(
         listener.onConnectionStateChanged("CONNECTING...")
 
         try {
-            val url = "${GeminiConstants.WS_BASE_URL}?key=$apiKey"
+            val url = LiveEndpoint.buildWebSocketUrl(customEndpoint, apiKey)
             val request = Request.Builder()
                 .url(url)
                 .build()

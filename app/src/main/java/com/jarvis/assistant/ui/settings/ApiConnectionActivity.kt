@@ -74,7 +74,14 @@ class ApiConnectionActivity : AppCompatActivity() {
         }
 
         if (preferences.customEndpoint.isNotBlank()) {
-            binding.tvEndpointSummary.text = "Active Endpoint: ${preferences.customEndpoint}"
+            val normalized = com.jarvis.assistant.network.LiveEndpoint.normalizeCustomEndpoint(preferences.customEndpoint)
+            binding.tvEndpointSummary.text = if (normalized != null) {
+                "Active Endpoint: $normalized"
+            } else {
+                "Invalid custom endpoint ignored — using the default Gemini Live endpoint"
+            }
+        } else {
+            binding.tvEndpointSummary.text = "Active Endpoint: default Gemini Live endpoint"
         }
     }
 
@@ -154,6 +161,20 @@ class ApiConnectionActivity : AppCompatActivity() {
         val key = binding.etApiKey.text?.toString()?.trim() ?: ""
         val customEp = binding.etCustomEndpoint.text?.toString()?.trim() ?: ""
 
+        val normalizedCustomEndpoint = if (customEp.isEmpty()) {
+            ""
+        } else {
+            com.jarvis.assistant.network.LiveEndpoint.normalizeCustomEndpoint(customEp)
+        }
+        if (normalizedCustomEndpoint == null) {
+            Snackbar.make(
+                binding.root,
+                "Custom endpoint must be a valid wss:// URL with a host (or leave it empty for the default endpoint).",
+                Snackbar.LENGTH_LONG
+            ).show()
+            return
+        }
+
         val selectedModel = when (binding.rgModelGroup.checkedRadioButtonId) {
             binding.rbModelFlash20.id -> GeminiConstants.MODEL_3_8_LIVE
             binding.rbModelFlash15.id -> GeminiConstants.MODEL_3_1_FLASH_AGENT
@@ -167,7 +188,7 @@ class ApiConnectionActivity : AppCompatActivity() {
             return
         }
         preferences.aiModel = selectedModel
-        preferences.customEndpoint = customEp
+        preferences.customEndpoint = normalizedCustomEndpoint
         com.jarvis.assistant.background.JarvisConversationService.clearLiveError()
         com.jarvis.assistant.background.JarvisConversationService.restartSession()
 
