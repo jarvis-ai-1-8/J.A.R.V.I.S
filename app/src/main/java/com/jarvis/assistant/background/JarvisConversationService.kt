@@ -2264,6 +2264,82 @@ class JarvisConversationService : Service() {
                         result.put("message", actionRes.message)
                     }
 
+                    "github_plugin" -> {
+                        val action = args.optString("action", "").trim()
+                        val confirmed = args.optBoolean("confirmed", false)
+                        val pluginRouter = com.jarvis.assistant.plugin.router.PluginRouter(applicationContext)
+                        val intent = com.jarvis.assistant.plugin.router.PluginIntent(
+                            action = "github.$action",
+                            pluginId = "github",
+                            args = buildMap {
+                                val owner = args.optString("owner", "").trim()
+                                val repo = args.optString("repo", "").trim()
+                                if (owner.isNotBlank()) put("owner", owner)
+                                if (repo.isNotBlank()) {
+                                    put("repo_name", repo)
+                                    if (owner.isNotBlank()) put("repo", "$owner/$repo") else put("repo", repo)
+                                }
+                                val structuredKeys = listOf(
+                                    "group", "operation", "number", "title", "body", "state", "limit",
+                                    "workflow", "ref", "tag", "head", "base", "method", "endpoint", "json"
+                                )
+                                for (key in structuredKeys) {
+                                    if (!args.has(key) || args.isNull(key)) continue
+                                    val raw = args.opt(key)
+                                    val value = when (raw) {
+                                        null -> ""
+                                        is org.json.JSONObject, is org.json.JSONArray -> raw.toString()
+                                        else -> raw.toString()
+                                    }
+                                    if (value.isNotBlank()) put(key, value)
+                                }
+                            },
+                            sourceText = currentTurnUserText.toString()
+                        )
+                        val exec = pluginRouter.execute(intent, confirmed = confirmed)
+                        val json = exec.toJson()
+                        json.keys().forEach { key -> result.put(key, json.get(key)) }
+                    }
+
+                    "gmail_plugin" -> {
+                        val action = args.optString("action", "").trim()
+                        val confirmed = args.optBoolean("confirmed", false)
+                        val pluginRouter = com.jarvis.assistant.plugin.router.PluginRouter(applicationContext)
+                        val intent = com.jarvis.assistant.plugin.router.PluginIntent(
+                            action = "gmail.${action}",
+                            pluginId = "gmail",
+                            args = buildMap {
+                                listOf("query", "message_id", "draft_id", "to", "subject", "body", "thread_id").forEach { k ->
+                                    val v = args.optString(k, "").trim()
+                                    if (v.isNotBlank()) put(k, v)
+                                }
+                            },
+                            sourceText = currentTurnUserText.toString(),
+                            requiresConfirmation = action == "send_draft" || action == "send_email"
+                        )
+                        val exec = pluginRouter.execute(intent, confirmed = confirmed)
+                        val json = exec.toJson()
+                        json.keys().forEach { key -> result.put(key, json.get(key)) }
+                    }
+
+                    "plugin_manager" -> {
+                        val action = args.optString("action", "list").trim()
+                        val pluginRouter = com.jarvis.assistant.plugin.router.PluginRouter(applicationContext)
+                        val intent = com.jarvis.assistant.plugin.router.PluginIntent(
+                            action = if (action == "status") "plugin.status" else "plugin.list",
+                            pluginId = args.optString("plugin_id", "").trim().ifBlank { null },
+                            args = buildMap {
+                                val pid = args.optString("plugin_id", "").trim()
+                                if (pid.isNotBlank()) put("plugin_id", pid)
+                            },
+                            sourceText = currentTurnUserText.toString()
+                        )
+                        val exec = pluginRouter.execute(intent)
+                        val json = exec.toJson()
+                        json.keys().forEach { key -> result.put(key, json.get(key)) }
+                    }
+
+
                     "task_completed" -> {
                         val summary = args.optString("summary", "Task completed.")
                         if (!isAutonomousTaskRunning &&

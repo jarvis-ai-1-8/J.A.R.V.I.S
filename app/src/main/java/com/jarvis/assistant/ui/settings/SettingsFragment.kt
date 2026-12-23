@@ -177,6 +177,10 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(requireContext(), com.jarvis.assistant.ui.music.MusicActivity::class.java))
         }
 
+        binding.rowPluginCenter.setOnClickListener {
+            startActivity(Intent(requireContext(), com.jarvis.assistant.plugin.ui.PluginCenterActivity::class.java))
+        }
+
         // Section 3: Appearance & Security
         binding.rowAppTheme.setOnClickListener {
             ThemeSelectionBottomSheet.newInstance().show(childFragmentManager, ThemeSelectionBottomSheet.TAG)

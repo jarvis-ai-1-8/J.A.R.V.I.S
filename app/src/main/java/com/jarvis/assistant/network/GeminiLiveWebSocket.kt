@@ -643,6 +643,162 @@ class GeminiLiveWebSocket(
                             })
                         })
 
+                        // 22. github_plugin
+                        put(JSONObject().apply {
+                            put("name", "github_plugin")
+                            put("description", "Uses the installed/enabled GitHub plugin for authenticated GitHub operations. REST API actions: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary. Managed GitHub CLI action: cli with structured group/operation args (auth, repo, issue, pr, workflow, release, api). Never passes raw shell commands or tokens. Mutating/destructive CLI operations require confirmed=true ONLY after explicit Boss confirmation; auth login uses the in-app browser device flow.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "One of: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary, cli")
+                                    })
+                                    put("owner", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Repository owner (required for commits/branches/issues/repo_summary; optional for CLI); may be combined with repo")
+                                    })
+                                    put("repo", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Repository name (required for commits/branches/issues/repo_summary; optional for CLI)")
+                                    })
+                                    put("group", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: one of auth, repo, issue, pr, workflow, release, api")
+                                    })
+                                    put("operation", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: structured operation such as status; list/view; list/view/create/close; list/view/create/merge/close; list/view/run; list/view/create/delete; request/get/head/post/put/patch/delete")
+                                    })
+                                    put("number", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "For action=cli: issue or pull request number where required")
+                                    })
+                                    put("title", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: issue, pull request, or release title")
+                                    })
+                                    put("body", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: issue, pull request, or release body/notes")
+                                    })
+                                    put("state", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: state filter for issue/pr list")
+                                    })
+                                    put("limit", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "For action=cli: result limit (1-100)")
+                                    })
+                                    put("workflow", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: workflow file name/ID for workflow view/run")
+                                    })
+                                    put("ref", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: optional git ref for workflow view/run")
+                                    })
+                                    put("tag", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: release tag for release view/create/delete")
+                                    })
+                                    put("head", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: pull request head branch/owner:branch")
+                                    })
+                                    put("base", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli: optional pull request base branch")
+                                    })
+                                    put("method", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli group=api: HTTP method (GET, HEAD, POST, PUT, PATCH, DELETE)")
+                                    })
+                                    put("endpoint", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli group=api: relative GitHub API endpoint starting with /, e.g. /repos/owner/repo")
+                                    })
+                                    put("json", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "For action=cli group=api: optional JSON request body")
+                                    })
+                                    put("confirmed", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "Must be true only after explicit Boss confirmation for mutating/destructive CLI operations")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 23. gmail_plugin
+                        put(JSONObject().apply {
+                            put("name", "gmail_plugin")
+                            put("description", "Uses the installed/enabled Gmail plugin for authenticated Gmail operations. Actions: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email. Sending requires confirmed=true ONLY after explicit Boss confirmation. Never exposes tokens.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "One of: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email")
+                                    })
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Gmail search query, e.g. is:unread or from:example newer_than:7d")
+                                    })
+                                    put("message_id", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Gmail message ID for read_message")
+                                    })
+                                    put("draft_id", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Draft ID for update_draft/send_draft")
+                                    })
+                                    put("to", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Recipient email for draft/send")
+                                    })
+                                    put("subject", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Email subject")
+                                    })
+                                    put("body", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Email body text")
+                                    })
+                                    put("thread_id", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional Gmail thread ID")
+                                    })
+                                    put("confirmed", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "Must be true only after explicit Boss confirmation for send_draft/send_email")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 24. plugin_manager
+                        put(JSONObject().apply {
+                            put("name", "plugin_manager")
+                            put("description", "Lists plugins or checks plugin status/capabilities. Actions: list, status.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "list or status")
+                                    })
+                                    put("plugin_id", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Plugin id for status (github, gmail, google_calendar, google_drive)")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
 
                     })
                 }))
