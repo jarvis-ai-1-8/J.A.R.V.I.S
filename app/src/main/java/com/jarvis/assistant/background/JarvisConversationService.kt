@@ -602,7 +602,7 @@ class JarvisConversationService : Service() {
         try {
             tts = TextToSpeech(applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale.US
+                    tts?.let { applyTtsDefaults(it) }
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             Log.d("JarvisService", "TTS onStart: $utteranceId")
@@ -633,6 +633,35 @@ class JarvisConversationService : Service() {
 
     private fun handleTtsDone(utteranceId: String?) {
         // Robotic system announcements disabled; all speech is handled via natural Gemini Live neural audio.
+    }
+
+    private fun applyTtsDefaults(engine: TextToSpeech) {
+        try {
+            engine.language = Locale.US
+        } catch (_: Exception) {
+        }
+        // Default Jarvis voice tone for local TTS fallback output.
+        engine.setSpeechRate(0.92f)
+        engine.setPitch(0.86f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                val preferred = engine.voices?.firstOrNull { voice ->
+                    !voice.isNetworkConnectionRequired &&
+                        voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true) &&
+                        (voice.name.contains("male", ignoreCase = true) ||
+                            voice.name.contains("en-gb", ignoreCase = true) ||
+                            voice.name.contains("en-us", ignoreCase = true))
+                } ?: engine.voices?.firstOrNull { voice ->
+                    !voice.isNetworkConnectionRequired &&
+                        voice.locale?.language.equals(Locale.ENGLISH.language, ignoreCase = true)
+                }
+                if (preferred != null) {
+                    engine.voice = preferred
+                }
+            } catch (_: Exception) {
+                // Keep engine default voice if voice selection is unavailable.
+            }
+        }
     }
 
     private fun currentForegroundServiceTypes(): Int {
