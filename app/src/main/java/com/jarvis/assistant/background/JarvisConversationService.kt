@@ -88,6 +88,8 @@ data class JarvisLiveError(
  */
 class JarvisConversationService : Service() {
 
+    enum class TextMessageResult { SENT, QUEUED, REJECTED }
+
     companion object {
         const val ACTION_START_CONVERSATION = "com.jarvis.assistant.START_CONVERSATION"
         const val ACTION_STOP_ALL = "com.jarvis.assistant.STOP_ALL"
@@ -99,6 +101,7 @@ class JarvisConversationService : Service() {
         private const val STANDBY_COOLDOWN_MS = 2500L
 
         @Volatile private var activeInstance: JarvisConversationService? = null
+        private val pendingTextMessages = PendingTextMessageQueue()
 
         private val _isSessionOn = MutableStateFlow(false)
         val isSessionOn: StateFlow<Boolean> = _isSessionOn.asStateFlow()
@@ -247,10 +250,17 @@ class JarvisConversationService : Service() {
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
 
-        fun sendTextMessage(text: String) {
-            val instance = activeInstance ?: return
-            instance.liveWebSocket?.sendClientContent(text)
-            JarvisApp.instance.chatRepository.addTurn(text, "")
+        fun sendTextMessage(text: String): TextMessageResult {
+            val clean = text.trim()
+            if (clean.isEmpty()) return TextMessageResult.REJECTED
+            val instance = activeInstance
+            val ws = instance?.liveWebSocket
+            if (instance != null && _isSessionOn.value && ws != null && ws.isSessionReady()) {
+                ws.sendClientContent(clean)
+                JarvisApp.instance.chatRepository.addTurn(clean, "")
+                return TextMessageResult.SENT
+            }
+            return if (pendingTextMessages.enqueue(clean)) TextMessageResult.QUEUED else TextMessageResult.REJECTED
         }
 
         fun cancelActiveTaskFromOverlay() {
@@ -846,6 +856,7 @@ class JarvisConversationService : Service() {
                     model = preferences.aiModel,
                     voiceName = preferences.voice,
                     systemPrompt = systemPrompt,
+                    customEndpoint = preferences.customEndpoint,
                     listener = object : GeminiLiveWebSocket.Listener {
                         override fun onConnectionStateChanged(status: String) {
                             _connectionStatus.value = status
@@ -857,6 +868,15 @@ class JarvisConversationService : Service() {
                                     while (!preConnectAudioQueue.isEmpty()) {
                                         val chunk = preConnectAudioQueue.poll() ?: break
                                         liveWebSocket?.sendAudioChunk(chunk)
+                                    }
+                                }
+                                // Flush typed messages queued while service/socket was starting.
+                                serviceScope.launch(Dispatchers.Default) {
+                                    val ws = liveWebSocket ?: return@launch
+                                    while (_isSessionOn.value && ws.isSessionReady()) {
+                                        val next = pendingTextMessages.poll() ?: break
+                                        ws.sendClientContent(next)
+                                        JarvisApp.instance.chatRepository.addTurn(next, "")
                                     }
                                 }
                                 // Reset autonomous task state on fresh connection
