@@ -28,13 +28,34 @@ class CommandExecutor(
                 youtubeManager.playVideo(resolvedSong)
             }
             is JarvisCommand.SearchYouTube -> youtubeManager.searchYouTube(command.query)
+            // Internal Music Center commands (default for normal music requests).
+            is JarvisCommand.PlayMedia -> {
+                val resolved = memoryManager.resolveSongQuery(command.query)
+                val message = com.jarvis.assistant.ui.music.MusicController.playQuery(resolved)
+                message ?: "Playing internal music."
+            }
+            is JarvisCommand.SearchMedia -> {
+                val tracks = com.jarvis.assistant.ui.music.MusicController.search(command.query)
+                if (tracks.isEmpty()) {
+                    "No matching songs found in the internal music sources."
+                } else {
+                    "Found ${tracks.size} songs in the internal music sources."
+                }
+            }
+            is JarvisCommand.MusicStatusQuery -> {
+                com.jarvis.assistant.ui.music.MusicController.statusMessage()
+            }
+            // Media transport controls: use the internal Music Center player when it
+            // is active. Never silently fall back to YouTube for these.
             is JarvisCommand.PauseMedia -> {
                 if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
                     if (com.jarvis.assistant.ui.music.MusicPlaybackService.isPlaying.value) {
                         com.jarvis.assistant.ui.music.MusicPlaybackService.toggle(com.jarvis.assistant.JarvisApp.instance)
                     }
                     "Paused music."
-                } else youtubeManager.pausePlayback()
+                } else {
+                    "No internal music playback is active."
+                }
             }
             is JarvisCommand.ResumeMedia -> {
                 if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
@@ -42,19 +63,25 @@ class CommandExecutor(
                         com.jarvis.assistant.ui.music.MusicPlaybackService.toggle(com.jarvis.assistant.JarvisApp.instance)
                     }
                     "Resumed music."
-                } else youtubeManager.resumePlayback()
+                } else {
+                    "No internal music playback is active."
+                }
             }
             is JarvisCommand.NextMedia -> {
                 if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
                     com.jarvis.assistant.ui.music.MusicPlaybackService.next(com.jarvis.assistant.JarvisApp.instance)
                     "Next track."
-                } else youtubeManager.nextMedia()
+                } else {
+                    "No internal music playback is active."
+                }
             }
             is JarvisCommand.PreviousMedia -> {
                 if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
                     com.jarvis.assistant.ui.music.MusicPlaybackService.prev(com.jarvis.assistant.JarvisApp.instance)
                     "Previous track."
-                } else youtubeManager.previousMedia()
+                } else {
+                    "No internal music playback is active."
+                }
             }
             is JarvisCommand.SubscribeChannel -> youtubeManager.subscribeToChannel()
             is JarvisCommand.ToggleFullscreen -> youtubeManager.toggleFullscreen()

@@ -1,6 +1,7 @@
 package com.jarvis.assistant.plugin.gmail
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -138,7 +139,7 @@ class GoogleGmailApiClient(
             val threadId = obj.str("threadId").orEmpty()
             // Fetch metadata for list view
             val detail = getMessageMetadata(accessToken, id)
-            detail ?: GmailMessageSummary(id, threadId, "", "(no subject)", "", "")
+            detail ?: GmailMessageSummary(id, threadId, "", "(no subject)", "", "", false)
         }
     }
 
@@ -155,7 +156,9 @@ class GoogleGmailApiClient(
             subject = header(headers, "Subject"),
             snippet = json.str("snippet").orEmpty(),
             bodyText = extractBody(payload),
-            date = header(headers, "Date")
+            date = header(headers, "Date"),
+            messageId = header(headers, "Message-ID"),
+            references = header(headers, "References")
         )
     }
 
@@ -174,8 +177,16 @@ class GoogleGmailApiClient(
         }
     }
 
-    fun createDraft(accessToken: String, to: String, subject: String, body: String, threadId: String? = null): GmailDraft {
-        val raw = buildRawMime(to = to, subject = subject, body = body, threadId = threadId)
+    fun createDraft(
+        accessToken: String,
+        to: String,
+        subject: String,
+        body: String,
+        threadId: String? = null,
+        inReplyTo: String? = null,
+        references: String? = null
+    ): GmailDraft {
+        val raw = buildRawMime(to = to, subject = subject, body = body, threadId = threadId, inReplyTo = inReplyTo, references = references)
         val msgObj = JsonObject().apply {
             addProperty("raw", raw)
             if (!threadId.isNullOrBlank()) addProperty("threadId", threadId)
@@ -192,8 +203,17 @@ class GoogleGmailApiClient(
         )
     }
 
-    fun updateDraft(accessToken: String, draftId: String, to: String, subject: String, body: String, threadId: String? = null): GmailDraft {
-        val raw = buildRawMime(to = to, subject = subject, body = body, threadId = threadId)
+    fun updateDraft(
+        accessToken: String,
+        draftId: String,
+        to: String,
+        subject: String,
+        body: String,
+        threadId: String? = null,
+        inReplyTo: String? = null,
+        references: String? = null
+    ): GmailDraft {
+        val raw = buildRawMime(to = to, subject = subject, body = body, threadId = threadId, inReplyTo = inReplyTo, references = references)
         val msgObj = JsonObject().apply {
             addProperty("raw", raw)
             if (!threadId.isNullOrBlank()) addProperty("threadId", threadId)
@@ -228,19 +248,91 @@ class GoogleGmailApiClient(
         return getMessage(accessToken, id)
     }
 
+    fun setRead(accessToken: String, messageId: String, read: Boolean) {
+        val payload = JsonObject()
+        val add = JsonArray()
+        val remove = JsonArray()
+        if (read) {
+            add.add("READ")
+            remove.add("UNREAD")
+        } else {
+            add.add("UNREAD")
+            remove.add("READ")
+        }
+        payload.add("addLabelIds", add)
+        payload.add("removeLabelIds", remove)
+        putJson("$gmailBase/messages/${enc(messageId)}", accessToken, payload.toString())
+    }
+
+    fun archive(accessToken: String, messageId: String) {
+        val payload = JsonObject()
+        val remove = JsonArray()
+        remove.add("INBOX")
+        payload.add("removeLabelIds", remove)
+        putJson("$gmailBase/messages/${enc(messageId)}", accessToken, payload.toString())
+    }
+
+    fun moveToInbox(accessToken: String, messageId: String) {
+        val payload = JsonObject()
+        val add = JsonArray()
+        add.add("INBOX")
+        payload.add("addLabelIds", add)
+        putJson("$gmailBase/messages/${enc(messageId)}", accessToken, payload.toString())
+    }
+
+    fun replyTo(accessToken: String, messageId: String, to: String, subject: String? = null, body: String? = null): GmailMessageDetail {
+        val original = getMessage(accessToken, messageId)
+        val finalSubject = subject ?: "Re: ${original.subject}".ifBlank { "Re:" }
+        val finalBody = body ?: original.bodyText
+        return sendMessage(
+            accessToken = accessToken,
+            to = to,
+            subject = finalSubject,
+            body = finalBody,
+            threadId = original.threadId,
+            inReplyTo = original.messageId,
+            references = original.references
+        )
+    }
+
+    fun forward(accessToken: String, messageId: String, to: String, subject: String? = null, body: String? = null): GmailMessageDetail {
+        val original = getMessage(accessToken, messageId)
+        val finalSubject = subject ?: "Fwd: ${original.subject}".ifBlank { "Fwd:" }
+        val finalBody = body ?: original.bodyText
+        return sendMessage(accessToken = accessToken, to = to, subject = finalSubject, body = finalBody)
+    }
+
+    fun revokeAccessToken(clientId: String?, token: String) {
+        val body = FormBody.Builder().add("token", token)
+        if (!clientId.isNullOrBlank()) body.add("client_id", clientId)
+        val form = body.build()
+        val req = Request.Builder()
+            .url("$googleOAuthBase/revoke")
+            .post(form)
+            .header("Accept", "application/json")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            // Revocation is best-effort; the response is not used.
+            resp.body?.string().orEmpty()
+        }
+    }
+
     private fun getMessageMetadata(accessToken: String, messageId: String): GmailMessageSummary? {
         return try {
             val url = "$gmailBase/messages/${enc(messageId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date"
             val json = getJson(url, accessToken)
             val payload = json.obj("payload")
             val headers = payload?.arr("headers")
+            val labelIds = json.arr("labelIds")?.mapNotNull { it.asString } ?: emptyList()
+            val isRead = labelIds.none { it.equals("UNREAD", ignoreCase = true) }
             GmailMessageSummary(
                 id = json.str("id").orEmpty(),
                 threadId = json.str("threadId").orEmpty(),
                 from = header(headers, "From"),
                 subject = header(headers, "Subject").ifBlank { "(no subject)" },
                 snippet = json.str("snippet").orEmpty(),
-                date = header(headers, "Date")
+                date = header(headers, "Date"),
+                isRead = isRead
             )
         } catch (_: Exception) {
             null

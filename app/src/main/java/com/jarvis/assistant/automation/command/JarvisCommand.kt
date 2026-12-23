@@ -3,6 +3,11 @@ package com.jarvis.assistant.automation.command
 sealed class JarvisCommand {
     data class PlayYouTube(val query: String) : JarvisCommand()
     data class SearchYouTube(val query: String) : JarvisCommand()
+    // Internal (JARVIS Music Center) music commands. Normal music requests route here
+    // unless the user explicitly asked for YouTube ("play X on youtube", etc.).
+    data class PlayMedia(val query: String) : JarvisCommand()
+    data class SearchMedia(val query: String) : JarvisCommand()
+    object MusicStatusQuery : JarvisCommand()
     data class OpenApp(val packageName: String) : JarvisCommand()
     data class WhatsAppMessage(val contact: String, val message: String) : JarvisCommand()
     data class WhatsAppCall(val contact: String, val video: Boolean) : JarvisCommand()

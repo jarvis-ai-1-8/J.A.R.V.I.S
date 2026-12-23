@@ -294,7 +294,7 @@ class GeminiLiveWebSocket(
                         // 4. search_and_play_youtube
                         put(JSONObject().apply {
                             put("name", "search_and_play_youtube")
-                            put("description", "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use whenever the user directly commands you to PLAY a video or song (e.g. \"play Tum Hi Ho\", \"play Believer on YouTube\", \"play XYZ song or youtube\", \"YouTube pe Arijit Singh chalao\", \"Jarvis video play karo\"). CRITICAL RULE: If the user says 'play', ALWAYS use search_and_play_youtube, NEVER use search_youtube. STRICT PROHIBITION: NEVER use this tool when the user is casually conversing or humming without an explicit play command.")
+                            put("description", "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use ONLY when the user explicitly asks to play on YouTube (e.g. play X on youtube, open this song on youtube, YouTube pe X chalao). For normal play requests use search_and_play_music. CRITICAL RULE: Only use this tool when the user explicitly mentions YouTube; otherwise use search_and_play_music. STRICT PROHIBITION: NEVER use this tool when the user does not explicitly ask for YouTube.")
                             put("parameters", JSONObject().apply {
                                 put("type", "OBJECT")
                                 put("properties", JSONObject().apply {
@@ -320,6 +320,50 @@ class GeminiLiveWebSocket(
                                     })
                                 })
                                 put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 6. search_and_play_music (internal Music Center, default for normal play requests)
+                        put(JSONObject().apply {
+                            put("name", "search_and_play_music")
+                            put("description", "Searches the internal JARVIS Music Center providers (NewPipe/Piped) and OPENS AND PLAYS the requested song or video inside JARVIS. Use whenever the user asks to PLAY a song or video without mentioning YouTube (e.g. play Tum Hi Ho, play XYZ, Play Telugu songs). CRITICAL RULE: For normal play requests use this tool, NEVER search_and_play_youtube. STRICT PROHIBITION: NEVER use this tool when the user explicitly asks for YouTube.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "What song or video to search for and immediately play.")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 7. search_music (internal search without playing)
+                        put(JSONObject().apply {
+                            put("name", "search_music")
+                            put("description", "Searches the internal JARVIS Music Center providers and returns matching songs or videos without playing them. Use when the user asks to search songs or artists without asking to play.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The query or topic to search internally.")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 8. music_status (reports the actual internal player state)
+                        put(JSONObject().apply {
+                            put("name", "music_status")
+                            put("description", "Reports the actual current state of the internal JARVIS Music Center player: current track, playing or paused, position, duration and any playback error.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                })
+                                put("required", JSONArray())
                             })
                         })
 

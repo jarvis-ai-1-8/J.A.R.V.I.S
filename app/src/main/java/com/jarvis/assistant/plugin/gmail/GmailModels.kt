@@ -28,7 +28,8 @@ data class GmailMessageSummary(
     val from: String,
     val subject: String,
     val snippet: String,
-    val date: String
+    val date: String,
+    val isRead: Boolean = false
 )
 
 data class GmailMessageDetail(
@@ -39,7 +40,9 @@ data class GmailMessageDetail(
     val subject: String,
     val snippet: String,
     val bodyText: String,
-    val date: String
+    val date: String,
+    val messageId: String = "",
+    val references: String = ""
 )
 
 data class GmailThreadSummary(
@@ -58,6 +61,8 @@ data class GmailDraft(
 
 sealed class GmailAuthState {
     data object Disconnected : GmailAuthState()
+    data object Connecting : GmailAuthState()
+    data object Disconnecting : GmailAuthState()
     data class AwaitingUserAuthorization(
         val userCode: String,
         val verificationUrl: String,

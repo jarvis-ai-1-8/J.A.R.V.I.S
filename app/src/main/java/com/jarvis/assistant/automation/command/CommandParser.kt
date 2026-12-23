@@ -39,6 +39,28 @@ object CommandParser {
         return false
     }
 
+    /**
+     * True when the user's text explicitly targets YouTube ("play X on youtube",
+     * "youtube pe X chalao", "open this on yt", ...). Explicit YouTube requests stay
+     * on the YouTube path; everything else is internal Music Center routing.
+     */
+    fun isExplicitYouTubeRequest(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        if (Regex("\\b(youtube|youtu|yt)\\b").containsMatchIn(lower)) return true
+        return Regex("\\b(on|in|from|at)\\s+(youtube|yt)\\b").containsMatchIn(lower)
+    }
+
+    private val MUSIC_QUERY_WORDS = setOf(
+        "song", "songs", "music", "video", "gana", "track", "playlist",
+        "artist", "relaxing", "telugu", "bollywood", "hiphop", "lofi", "concert", "album"
+    )
+
+    /** Heuristic: does the query look like a music request ("search relaxing music", "search telugu songs")? */
+    fun looksLikeMusicQuery(query: String): Boolean {
+        val q = query.lowercase(Locale.ROOT)
+        return q.split(Regex("\\s+")).any { it in MUSIC_QUERY_WORDS }
+    }
+
     fun parse(input: String, isAwaitingConfirmation: Boolean = false, isAwaitingDisambiguation: Boolean = false): ParsedCommandResult {
         val clean = input
             .replace(Regex("(?i)^(hey jarvis|hi jarvis|hello jarvis|ok jarvis|jarvis|service)[,\\s]*"), "")
@@ -231,6 +253,25 @@ object CommandParser {
             return ParsedCommandResult(JarvisCommand.PreviousMedia, 0.98f, "MEDIA_PREVIOUS")
         }
 
+        // Music status query: "what's playing?", "what is my current song?"
+        val statusWords = listOf(
+            "what's playing", "what is playing", "what's the playing",
+            "what song is playing", "what's the current song", "what is the current song",
+            "current song", "what's playing now", "is anything playing"
+        )
+        if (clean in statusWords) {
+            return ParsedCommandResult(JarvisCommand.MusicStatusQuery, 0.98f, "MEDIA_STATUS")
+        }
+
+        // "play the next song" / "play the previous song" -> next/previous track.
+        if (Regex("^play\\s+(?:the\\s+)?(?:next|previous)\\b").containsMatchIn(clean)) {
+            return ParsedCommandResult(
+                if (clean.contains("next")) JarvisCommand.NextMedia else JarvisCommand.PreviousMedia,
+                0.98f,
+                "MEDIA_NEXT_OR_PREV"
+            )
+        }
+
         // 7. Memory Commands
         if (clean.startsWith("remember ") || clean.startsWith("remember that ")) {
             val fact = input.replace(Regex("(?i)^(hey jarvis|jarvis|please)?\\s*(remember that|remember)\\s*"), "").trim()
@@ -371,6 +412,13 @@ object CommandParser {
             }
         }
 
+        // "open this song on youtube" / "open this video on youtube" -> explicit YouTube.
+        val openYtMatch = Regex("^open\\s+(.+?)\\s+(?:on|in)\\s+youtube$").find(clean)
+        if (openYtMatch != null) {
+            val q = openYtMatch.groupValues[1].trim()
+            return ParsedCommandResult(JarvisCommand.PlayYouTube(q), 0.97f, "YOUTUBE_OPEN_ON")
+        }
+
         // Hinglish Suffix Play: "<query> (song|gana|video)? (play karo|chalao|laga do|chala do|play kardo|bajao)"
         val ytSuffixRegex = Regex("^(.+?)\\s+(?:song|gana|video|track)?\\s*(?:play\\s+karo|play\\s+kardo|chalao|laga\\s+do|chala\\s+do|bajao|baja\\s+do)$", RegexOption.IGNORE_CASE)
         val ytSuffixMatch = ytSuffixRegex.find(clean)
@@ -381,14 +429,18 @@ object CommandParser {
                 .replace(Regex("(?i)\\s+(ke\\s+gane|ka\\s+gana|song|video|gana)$"), "")
                 .trim()
             if (raw.isNotBlank() && raw.length > 1 && !listOf("cricket", "match", "game", "football").contains(raw.lowercase(Locale.ROOT))) {
-                return ParsedCommandResult(JarvisCommand.PlayYouTube(raw), 0.96f, "YOUTUBE_PLAY_HINGLISH_SUFFIX")
+                return ParsedCommandResult(
+                    if (isExplicitYouTubeRequest(clean)) JarvisCommand.PlayYouTube(raw) else JarvisCommand.PlayMedia(raw),
+                    0.96f,
+                    if (isExplicitYouTubeRequest(clean)) "YOUTUBE_PLAY_HINGLISH_SUFFIX" else "MEDIA_PLAY_HINGLISH_SUFFIX"
+                )
             }
         }
 
         // Favorite Song Shortcut ("play my favorite song", "mera favorite gana chalao")
         if (clean.matches(Regex("$prefix(?:play\\s+(?:my\\s+)?(?:favou?rite\\s+song|favou?rite|song)|(?:mera\\s+)?favou?rite\\s+(?:gana|song)\\s+(?:play\\s+karo|chalao|bajao|laga\\s+do))$")) ||
             clean == "play something i like" || clean == "play my song") {
-            return ParsedCommandResult(JarvisCommand.PlayYouTube("my favorite song"), 0.98f, "YOUTUBE_PLAY_FAVORITE")
+            return ParsedCommandResult(JarvisCommand.PlayMedia("my favorite song"), 0.98f, "MEDIA_PLAY_FAVORITE")
         }
 
         // Standard Play: "Play Believer", "Play Shape of You on YouTube", "youtube pe Believer chalao"
@@ -409,7 +461,11 @@ object CommandParser {
                 .replace(Regex("[.,!?:;\"'\\s]+$"), "")
                 .trim()
             if (rawQuery.isNotBlank() && rawQuery.length > 1 && rawQuery != "youtube" && rawQuery != "song" && rawQuery != "music") {
-                return ParsedCommandResult(JarvisCommand.PlayYouTube(rawQuery), 0.95f, "YOUTUBE_PLAY")
+                return ParsedCommandResult(
+                    if (isExplicitYouTubeRequest(clean)) JarvisCommand.PlayYouTube(rawQuery) else JarvisCommand.PlayMedia(rawQuery),
+                    0.95f,
+                    if (isExplicitYouTubeRequest(clean)) "YOUTUBE_PLAY" else "MEDIA_PLAY"
+                )
             }
         }
 
@@ -424,6 +480,16 @@ object CommandParser {
                 .trim()
             if (query.isNotBlank()) {
                 return ParsedCommandResult(JarvisCommand.SearchYouTube(query), 0.96f, "YOUTUBE_SEARCH")
+            }
+        }
+
+        // Internal music search: "search <query>" without any explicit YouTube target.
+        if (!isExplicitYouTubeRequest(clean)) {
+            val internalSearchRegex = Regex("^search(?:\\s+for)?\\s+(.+)$")
+            val internalSearchMatch = internalSearchRegex.find(clean)
+            if (internalSearchMatch != null && looksLikeMusicQuery(internalSearchMatch.groupValues[1])) {
+                val query = internalSearchMatch.groupValues[1].trim()
+                return ParsedCommandResult(JarvisCommand.SearchMedia(query), 0.95f, "MEDIA_SEARCH")
             }
         }
 
