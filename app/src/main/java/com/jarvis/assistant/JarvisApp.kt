@@ -77,6 +77,9 @@ class JarvisApp : Application() {
         phoneControlManager = PhoneControlManager(this, contactResolver)
         whatsAppAssistant = WhatsAppAssistant(this, contactResolver)
 
+        // Internal Music Center controller (used by normal music requests).
+        com.jarvis.assistant.ui.music.MusicController.configure(this)
+
         // Command Engine
         commandExecutor = CommandExecutor(
             phoneManager = phoneControlManager,

@@ -51,6 +51,16 @@ class MusicPlaybackService : MediaSessionService() {
 
         var shuffle = false
         var repeatMode = RepeatMode.OFF
+        var volume = 1.0f
+
+        /**
+         * Sets the player volume (0..100 percent). Applies immediately if the
+         * service instance is running.
+         */
+        fun setVolume(context: Context, percent: Int) {
+            volume = percent.coerceIn(0, 100) / 100.0f
+            instance?.applyVolume()
+        }
 
         @Volatile
         private var instance: MusicPlaybackService? = null
@@ -146,6 +156,7 @@ class MusicPlaybackService : MediaSessionService() {
         })
 
         player = exo
+        applyVolume()
 
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -193,6 +204,16 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    private fun applyVolume() {
+        val p = player
+        if (p != null) {
+            try {
+                p.volume = volume
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private fun startTrack(track: MusicTrack) {
         if (track.videoId.isBlank()) return

@@ -1964,6 +1964,32 @@ class JarvisConversationService : Service() {
                         }
                     }
 
+                    "search_and_play_music" -> {
+                        val query = args.optString("query", "").trim()
+                        val resolved = app.memoryManager.resolveSongQuery(if (query.isBlank()) "my favorite song" else query)
+                        val message = com.jarvis.assistant.ui.music.MusicController.playQuery(resolved)
+                        val state = com.jarvis.assistant.ui.music.MusicController.statusMessage()
+                        result.put("success", message == null)
+                        result.put("message", message ?: state)
+                    }
+
+                    "search_music" -> {
+                        val query = args.optString("query", "").trim()
+                        val tracks = com.jarvis.assistant.ui.music.MusicController.search(query)
+                        if (tracks.isEmpty()) {
+                            result.put("success", false)
+                            result.put("message", "No matching songs found in the internal music sources.")
+                        } else {
+                            result.put("success", true)
+                            result.put("message", "Found ${tracks.size} songs in the internal music sources.")
+                        }
+                    }
+
+                    "music_status" -> {
+                        result.put("success", true)
+                        result.put("message", com.jarvis.assistant.ui.music.MusicController.statusMessage())
+                    }
+
                     "youtube_accessibility_action" -> {
                         val action = args.optString("action", "").trim()
                         val a11y = com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.instance
@@ -1987,9 +2013,27 @@ class JarvisConversationService : Service() {
 
                     "media_playback_control" -> {
                         val action = args.optString("action", "").trim()
-                        val ok = com.jarvis.assistant.automation.youtube.YouTubeController.sendMediaKey(this@JarvisConversationService, action)
-                        result.put("success", ok)
-                        result.put("message", "Media action '$action' performed.")
+                        if (com.jarvis.assistant.ui.music.MusicPlaybackService.isActive()) {
+                            val response = when (action) {
+                                "play" -> com.jarvis.assistant.ui.music.MusicController.toggle()
+                                "pause" -> if (com.jarvis.assistant.ui.music.MusicController.isPlaying()) com.jarvis.assistant.ui.music.MusicController.toggle() else "Already paused."
+                                "next" -> com.jarvis.assistant.ui.music.MusicController.next()
+                                "previous" -> com.jarvis.assistant.ui.music.MusicController.prev()
+                                "stop" -> com.jarvis.assistant.ui.music.MusicController.stop()
+                                else -> null
+                            }
+                            if (response != null) {
+                                result.put("success", true)
+                                result.put("message", response)
+                            } else {
+                                result.put("success", false)
+                                result.put("message", "Unsupported media action '$action'.")
+                            }
+                        } else {
+                            val ok = com.jarvis.assistant.automation.youtube.YouTubeController.sendMediaKey(this@JarvisConversationService, action)
+                            result.put("success", ok)
+                            result.put("message", "Media action '$action' performed (YouTube path).")
+                        }
                     }
 
                     "send_whatsapp_message" -> {
@@ -2723,13 +2767,18 @@ class JarvisConversationService : Service() {
             // If the requested video/song is too vague or could easily be a mis-hearing
             // (e.g. Jarvis only caught one short/filler word), confirm with the user
             // instead of guessing and playing the wrong thing.
-            if (cmd is com.jarvis.assistant.automation.command.JarvisCommand.PlayYouTube &&
-                com.jarvis.assistant.automation.command.CommandParser.isAmbiguousPlayQuery(cmd.query)
+            val ambiguousMusicQuery = when (cmd) {
+                is com.jarvis.assistant.automation.command.JarvisCommand.PlayYouTube -> cmd.query
+                is com.jarvis.assistant.automation.command.JarvisCommand.PlayMedia -> cmd.query
+                else -> null
+            }
+            if (ambiguousMusicQuery != null &&
+                com.jarvis.assistant.automation.command.CommandParser.isAmbiguousPlayQuery(ambiguousMusicQuery)
             ) {
                 lastHandledCommandText = cleanSpeech
                 pendingGenericCommand = cmd
-                Log.i("JarvisService", "Ambiguous YouTube query '${cmd.query}', asking for confirmation before playing")
-                announce("Did you want me to play \"${cmd.query}\" on YouTube? Say yes to confirm, or tell me the name again.")
+                Log.i("JarvisService", "Ambiguous music query '${ambiguousMusicQuery}', asking for confirmation before playing")
+                announce("Did you want me to play \"${ambiguousMusicQuery}\"? Say yes to confirm, or tell me the name again.")
                 return
             }
 
@@ -2837,6 +2886,10 @@ class JarvisConversationService : Service() {
             val ytMatch = Regex("^(?:playing\\s+(?:your\\s+favou?rite\\s+song,\\s+)?)(.+?)(?:\\s*,?\\s*on\\s+youtube)?$").find(clean)
             if (ytMatch != null) {
                 val song = ytMatch.groupValues[1].trim().trimEnd(',', '!')
+                    // Strip trailing status phrases (e.g. "in the internal Music Center")
+                    // so the song query is not polluted with unrelated words.
+                    .replace(Regex("\\s+in\\s+the\\s+(?:internal\\s+)?(?:music\\s+)?center$"), "")
+                    .trim()
                 if (song.isNotBlank()) {
                     val finalSong = if (song.equals("music", ignoreCase = true) || song.equals("video", ignoreCase = true) ||
                         song.equals("a video", ignoreCase = true) || song.equals("a song", ignoreCase = true)) {
@@ -2844,8 +2897,13 @@ class JarvisConversationService : Service() {
                     } else {
                         song
                     }
-                    command = com.jarvis.assistant.automation.command.JarvisCommand.PlayYouTube(finalSong)
-                    matchSource = "ASSISTANT_YOUTUBE_PLAY"
+                    val isExplicitYouTube = clean.contains("youtube")
+                    command = if (isExplicitYouTube) {
+                        com.jarvis.assistant.automation.command.JarvisCommand.PlayYouTube(finalSong)
+                    } else {
+                        com.jarvis.assistant.automation.command.JarvisCommand.PlayMedia(finalSong)
+                    }
+                    matchSource = if (isExplicitYouTube) "ASSISTANT_YOUTUBE_PLAY" else "ASSISTANT_MEDIA_PLAY"
                 }
             }
         }

@@ -33,15 +33,37 @@ class GmailAuthManager(
         private const val KEY_EMAIL = "gmail_email"
         private const val KEY_NAME = "gmail_name"
 
-        // Least-privilege scopes for requested functionality:
-        // gmail.readonly (read/list/search), gmail.compose (draft/create/edit/send/reply), openid+email+profile for identity.
+        // Least-privilege scope set.
+        // https://www.googleapis.com/auth/gmail.modify is the minimum sufficient Gmail scope:
+        // it covers read (messages.get/list, threads.list), compose/send/reply/forward
+        // (messages.send, drafts.create/update/send) and label management
+        // (messages.modify, used for setRead/archive/moveToInbox).
         const val DEFAULT_SCOPE =
-            "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose"
+            "openid email profile https://www.googleapis.com/auth/gmail.modify"
+        private val REQUIRED_SCOPES = setOf(
+            "openid",
+            "email",
+            "profile",
+            "https://www.googleapis.com/auth/gmail.modify"
+        )
+
+        fun hasRequiredScopes(granted: String?): Boolean {
+            if (granted.isNullOrBlank()) return false
+            val grantedSet = granted.split(Regex("\\s+")).toSet()
+            return REQUIRED_SCOPES.all { it in grantedSet }
+        }
     }
 
     private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
-    fun hasToken(): Boolean = !tokenStore.getString(KEY_ACCESS_TOKEN).isNullOrBlank() || !tokenStore.getString(KEY_REFRESH_TOKEN).isNullOrBlank()
+    fun hasToken(): Boolean {
+        val access = tokenStore.getString(KEY_ACCESS_TOKEN)
+        if (access.isNullOrBlank()) return false
+        if (tokenStore.getString(KEY_REFRESH_TOKEN).isNullOrBlank()) return false
+        // Never assume an old token has the required scopes; tokens granted
+        // without them are treated as not connected so the user can reconnect.
+        return hasRequiredScopes(tokenStore.getString(KEY_SCOPE))
+    }
 
     fun getStoredEmail(): String? = prefs.getString(KEY_EMAIL, null)
     fun getStoredName(): String? = prefs.getString(KEY_NAME, null)
@@ -106,8 +128,23 @@ class GmailAuthManager(
     }
 
     fun disconnect() {
+        revokeStoredAuthorization()
         clearLocalAuth()
         pluginManager.disconnect(PLUGIN_ID)
+    }
+
+    private fun revokeStoredAuthorization() {
+        val refresh = tokenStore.getString(KEY_REFRESH_TOKEN)
+        val access = tokenStore.getString(KEY_ACCESS_TOKEN)
+        val clientId = getClientId()
+        if (refresh.isNullOrBlank() && access.isNullOrBlank()) return
+        val token = refresh ?: access
+        if (token.isNullOrBlank()) return
+        try {
+            api.revokeAccessToken(clientId.ifBlank { null }, token)
+        } catch (_: Exception) {
+            // Revocation is best-effort; local tokens are removed regardless.
+        }
     }
 
     fun getValidAccessToken(): String {
@@ -115,6 +152,7 @@ class GmailAuthManager(
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
         val now = System.currentTimeMillis()
         if (!token.isNullOrBlank() && expiresAt > now + 30_000L) {
+            ensureScopePermissions()
             return token
         }
         val refresh = tokenStore.getString(KEY_REFRESH_TOKEN)
@@ -129,7 +167,24 @@ class GmailAuthManager(
         }
         val refreshed = api.refreshAccessToken(clientId, refresh)
         persistToken(refreshed)
+        ensureScopePermissions()
         return refreshed.accessToken
+    }
+
+    private fun ensureScopePermissions() {
+        val scope = tokenStore.getString(KEY_SCOPE)
+        if (!hasRequiredScopes(scope)) {
+            clearLocalAuth()
+            pluginManager.applyConnectionResult(
+                PLUGIN_ID,
+                connected = false,
+                error = "Gmail session was granted insufficient permissions. Please reconnect."
+            )
+            throw GmailApiException(
+                "Gmail session was granted insufficient permissions. Please reconnect.",
+                401
+            )
+        }
     }
 
     fun fetchProfile(): Result<GoogleUserInfo> {
@@ -160,16 +215,58 @@ class GmailAuthManager(
         api.listMessages(getValidAccessToken(), query = query, maxResults = maxResults)
     }
 
+    fun listUnread(maxResults: Int = 10): Result<List<GmailMessageSummary>> = runCatching {
+        api.listMessages(getValidAccessToken(), query = "is:unread", maxResults = maxResults)
+    }
+
+    fun setRead(messageId: String, read: Boolean): Result<Unit> = runCatching {
+        api.setRead(getValidAccessToken(), messageId, read)
+        Unit
+    }
+
+    fun archive(messageId: String): Result<Unit> = runCatching {
+        api.archive(getValidAccessToken(), messageId)
+        Unit
+    }
+
+    fun moveToInbox(messageId: String): Result<Unit> = runCatching {
+        api.moveToInbox(getValidAccessToken(), messageId)
+        Unit
+    }
+
+    fun reply(messageId: String, to: String, subject: String? = null, body: String? = null): Result<GmailMessageDetail> = runCatching {
+        api.replyTo(getValidAccessToken(), messageId, to, subject, body)
+    }
+
+    fun forward(messageId: String, to: String, subject: String? = null, body: String? = null): Result<GmailMessageDetail> = runCatching {
+        api.forward(getValidAccessToken(), messageId, to, subject, body)
+    }
+
     fun getMessage(messageId: String): Result<GmailMessageDetail> = runCatching {
         api.getMessage(getValidAccessToken(), messageId)
     }
 
-    fun createDraft(to: String, subject: String, body: String, threadId: String? = null): Result<GmailDraft> = runCatching {
-        api.createDraft(getValidAccessToken(), to, subject, body, threadId)
+    fun createDraft(
+        to: String,
+        subject: String,
+        body: String,
+        threadId: String? = null,
+        inReplyTo: String? = null,
+        references: String? = null
+    ): Result<GmailDraft> = runCatching {
+        api.createDraft(getValidAccessToken(), to, subject, body, threadId, inReplyTo, references)
     }
 
-    fun updateDraft(draftId: String, to: String, subject: String, body: String, threadId: String? = null): Result<GmailDraft> = runCatching {
-        api.updateDraft(getValidAccessToken(), draftId, to, subject, body, threadId)
+    fun updateDraft(
+        draftId: String,
+        to: String,
+        subject: String,
+        body: String,
+        threadId: String? = null,
+        inReplyTo: String? = null,
+        references: String? = null
+    ): Result<GmailDraft> = runCatching {
+        api.updateDraft(getValidAccessToken(), draftId, to, subject, body, threadId, inReplyTo, references)
     }
 
     fun sendDraft(draftId: String): Result<GmailMessageDetail> = runCatching {

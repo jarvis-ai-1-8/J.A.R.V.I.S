@@ -28,6 +28,8 @@ class GmailPluginActivity : AppCompatActivity() {
     private var pollingJob: Job? = null
     private var currentDeviceCode: GoogleDeviceCode? = null
     private var lastDraftId: String? = null
+    private var connecting = false
+    private var disconnecting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         com.jarvis.assistant.util.ThemeManager.applyTheme(this)
@@ -45,6 +47,7 @@ class GmailPluginActivity : AppCompatActivity() {
         binding.btnCancelAuth.setOnClickListener { cancelAuth() }
         binding.btnDisconnect.setOnClickListener { confirmDisconnect() }
         binding.btnLoadInbox.setOnClickListener { loadInbox() }
+        binding.btnLoadUnread.setOnClickListener { loadUnread() }
         binding.btnLoadThreads.setOnClickListener { loadThreads() }
         binding.btnSearch.setOnClickListener { searchEmails() }
         binding.btnComposeDraft.setOnClickListener { showDraftDialog(existingDraftId = null, replyTo = null) }
@@ -65,6 +68,8 @@ class GmailPluginActivity : AppCompatActivity() {
         val connected = authManager.hasToken()
         binding.tvConnectionStatus.text = when {
             connected -> "Connected"
+            connecting -> "Connecting..."
+            disconnecting -> "Disconnecting..."
             currentDeviceCode != null -> "Awaiting authorization"
             else -> "Disconnected"
         }
@@ -99,11 +104,13 @@ class GmailPluginActivity : AppCompatActivity() {
         }
         authManager.saveClientId(clientId)
         setLoading(true)
+        connecting = true
         renderState("Requesting Google device code...")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { authManager.startDeviceAuth() }
             setLoading(false)
             val code = result.getOrElse { e ->
+                connecting = false
                 renderState("Connection failed: ${e.message}")
                 Toast.makeText(this@GmailPluginActivity, e.message ?: "Failed to start Google auth.", Toast.LENGTH_LONG).show()
                 return@launch
@@ -163,7 +170,10 @@ class GmailPluginActivity : AppCompatActivity() {
             .setPositiveButton("Disconnect") { _, _ ->
                 pollingJob?.cancel()
                 currentDeviceCode = null
+                disconnecting = true
+                renderState("Disconnecting Gmail...")
                 authManager.disconnect()
+                disconnecting = false
                 binding.containerOutput.removeAllViews()
                 renderState("Gmail disconnected. Local tokens deleted.")
                 Toast.makeText(this, "Gmail disconnected.", Toast.LENGTH_SHORT).show()
@@ -193,6 +203,18 @@ class GmailPluginActivity : AppCompatActivity() {
             setLoading(false)
             val msgs = result.getOrElse { e -> showError(e); return@launch }
             renderState("Loaded ${msgs.size} inbox messages.")
+            showMessages(msgs)
+        }
+    }
+
+    private fun loadUnread() {
+        setLoading(true)
+        binding.containerOutput.removeAllViews()
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { authManager.listUnread() }
+            setLoading(false)
+            val msgs = result.getOrElse { e -> showError(e); return@launch }
+            renderState("Loaded ${msgs.size} unread messages.")
             showMessages(msgs)
         }
     }
@@ -262,12 +284,95 @@ class GmailPluginActivity : AppCompatActivity() {
 
     private fun showMessageDetail(msg: GmailMessageDetail) {
         val body = msg.bodyText.ifBlank { msg.snippet }
+        val info = TextView(this).apply {
+            text = "From: ${msg.from}\nTo: ${msg.to}\nDate: ${msg.date}\n\n$body"
+            setTextColor(binding.tvUserProfile.currentTextColor)
+        }
+        val more = com.google.android.material.button.MaterialButton(this).apply { text = "More actions" }
+        more.setOnClickListener { showMessageActionsDialog(msg) }
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(info)
+        container.addView(more)
         MaterialAlertDialogBuilder(this)
             .setTitle(msg.subject.ifBlank { "(no subject)" })
-            .setMessage("From: ${msg.from}\nTo: ${msg.to}\nDate: ${msg.date}\n\n$body")
+            .setView(container)
             .setPositiveButton("Close", null)
             .setNeutralButton("Reply (draft)") { _, _ -> showDraftDialog(existingDraftId = null, replyTo = msg) }
             .setNegativeButton("Create draft") { _, _ -> showDraftDialog(existingDraftId = null, replyTo = null) }
+            .show()
+    }
+
+    private fun showMessageActionsDialog(msg: GmailMessageDetail) {
+        val items = arrayOf("Mark as read", "Mark as unread", "Archive", "Move to inbox", "Forward to...")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Message actions for ${msg.id}")
+            .setItems(items) { _, which ->
+                when (items[which]) {
+                    "Mark as read" -> setReadAction(msg.id, true)
+                    "Mark as unread" -> setReadAction(msg.id, false)
+                    "Archive" -> archiveAction(msg.id)
+                    "Move to inbox" -> moveToInboxAction(msg.id)
+                    "Forward to..." -> forwardAction(msg.id)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun setReadAction(messageId: String, read: Boolean) {
+        setLoading(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { authManager.setRead(messageId, read) }
+            setLoading(false)
+            result.onSuccess {
+                renderState("Message ${messageId} ${if (read) "marked as read" else "marked as unread"}.")
+            }.onFailure { e -> showError(e) }
+        }
+    }
+
+    private fun archiveAction(messageId: String) {
+        setLoading(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { authManager.archive(messageId) }
+            setLoading(false)
+            result.onSuccess {
+                renderState("Message ${messageId} archived.")
+            }.onFailure { e -> showError(e) }
+        }
+    }
+
+    private fun moveToInboxAction(messageId: String) {
+        setLoading(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { authManager.moveToInbox(messageId) }
+            setLoading(false)
+            result.onSuccess {
+                renderState("Message ${messageId} moved to inbox.")
+            }.onFailure { e -> showError(e) }
+        }
+    }
+
+    private fun forwardAction(messageId: String) {
+        val toInput = EditText(this).apply { hint = "Recipient (comma separated)" }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Forward message $messageId")
+            .setView(toInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Forward") { _, _ ->
+                val to = toInput.text.toString().trim()
+                if (to.isBlank()) {
+                    Toast.makeText(this, "Recipient is required.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                setLoading(true)
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { authManager.forward(messageId, to) }
+                    setLoading(false)
+                    result.onSuccess {
+                        renderState("Message $messageId forwarded to $to.")
+                    }.onFailure { e -> showError(e) }
+                }
+            }
             .show()
     }
 
@@ -292,7 +397,7 @@ class GmailPluginActivity : AppCompatActivity() {
                 val subject = subjectInput.text.toString().trim()
                 val body = bodyInput.text.toString()
                 val draftId = draftIdInput.text.toString().trim()
-                saveDraft(draftId.ifBlank { null }, to, subject, body, replyTo?.threadId)
+                saveDraft(draftId.ifBlank { null }, to, subject, body, replyTo?.threadId, replyTo?.messageId, replyTo?.references)
             }
             .setPositiveButton("Send (confirm)") { _, _ ->
                 val to = toInput.text.toString().trim()
@@ -304,13 +409,13 @@ class GmailPluginActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun saveDraft(draftId: String?, to: String, subject: String, body: String, threadId: String?) {
+    private fun saveDraft(draftId: String?, to: String, subject: String, body: String, threadId: String?, inReplyTo: String? = null, references: String? = null) {
         if (to.isBlank()) { Toast.makeText(this, "Recipient is required.", Toast.LENGTH_SHORT).show(); return }
         setLoading(true)
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                if (draftId.isNullOrBlank()) authManager.createDraft(to, subject, body, threadId)
-                else authManager.updateDraft(draftId, to, subject, body, threadId)
+                if (draftId.isNullOrBlank()) authManager.createDraft(to, subject, body, threadId, inReplyTo, references)
+                else authManager.updateDraft(draftId, to, subject, body, threadId, inReplyTo, references)
             }
             setLoading(false)
             val draft = result.getOrElse { e -> showError(e); return@launch }
@@ -353,8 +458,8 @@ class GmailPluginActivity : AppCompatActivity() {
                     subject = subject,
                     body = body,
                     threadId = replyTo?.threadId,
-                    inReplyTo = null,
-                    references = null
+                    inReplyTo = replyTo?.messageId,
+                    references = replyTo?.references
                 )
             }
             setLoading(false)

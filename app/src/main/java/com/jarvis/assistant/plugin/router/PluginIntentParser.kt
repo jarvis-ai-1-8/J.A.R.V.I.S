@@ -38,8 +38,8 @@ class PluginIntentParser {
             val action = when {
                 lower.contains("send") && (lower.contains("draft") || lower.contains("mail") || lower.contains("email")) -> PluginActions.GMAIL_SEND_EMAIL
                 lower.contains("send draft") -> PluginActions.GMAIL_SEND_DRAFT
-                lower.contains("reply") -> PluginActions.GMAIL_SEND_EMAIL
                 lower.contains("draft") -> PluginActions.GMAIL_CREATE_DRAFT
+                lower.contains("reply") -> PluginActions.GMAIL_SEND_EMAIL
                 lower.contains("search") || lower.contains("find") -> PluginActions.GMAIL_SEARCH
                 lower.contains("unread") -> PluginActions.GMAIL_SEARCH
                 lower.contains("thread") || lower.contains("conversation") -> PluginActions.GMAIL_LIST_THREADS
@@ -96,9 +96,17 @@ class PluginIntentParser {
     }
 
     private fun extractSearchQuery(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("(?i)^(find|search|look for|show)\\s+(my\\s+)?(gmail\\s+)?(emails?|messages?)\\s*(for|about|with|matching)?\\s*"), "")
-            .trim()
-        return cleaned.ifBlank { raw }
+        val text = raw.trim()
+        val fromIdx = text.indexOf(" from ")
+        if (fromIdx >= 0) {
+            val sender = text.substring(fromIdx + " from ".length).trim()
+            return "from:$sender"
+        }
+        val aboutIdx = text.indexOf(" about ")
+        if (aboutIdx >= 0) {
+            val topic = text.substring(aboutIdx + " about ".length).trim()
+            return topic
+        }
+        return raw
     }
 }

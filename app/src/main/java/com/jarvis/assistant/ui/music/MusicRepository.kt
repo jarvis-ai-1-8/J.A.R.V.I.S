@@ -414,7 +414,10 @@ class MusicRepository(context: Context) {
         }
     }
 
-    private fun extractVideoId(url: String): String? {
+    private fun extractVideoId(url: String?): String? {
+        // Search result items can carry a null URL (hostile/odd provider payloads);
+        // never dereference it (would crash the search/play path).
+        if (url.isNullOrBlank()) return null
         val fromWatch = Regex("[?&]v=([a-zA-Z0-9_-]{6,})").find(url)?.groupValues?.get(1)
         if (!fromWatch.isNullOrBlank()) return fromWatch
         val short = url.substringAfter("/watch?v=", "").substringBefore("&")

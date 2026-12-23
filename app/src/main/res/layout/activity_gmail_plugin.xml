@@ -91,7 +91,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="Scopes: openid email profile gmail.readonly gmail.compose. No client secret stored."
+                android:text="Scopes: openid email profile https://www.googleapis.com/auth/gmail.modify (covers read, send/reply/forward and label management). No client secret stored."
                 android:textColor="?attr/themeTextSecondary"
                 android:textSize="12sp" />
 
@@ -177,6 +177,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="Load inbox"
+                android:textAllCaps="false" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLoadUnread"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Load unread"
                 android:textAllCaps="false" />
 
             <com.google.android.material.button.MaterialButton
