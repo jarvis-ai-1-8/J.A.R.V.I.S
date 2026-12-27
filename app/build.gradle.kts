@@ -87,6 +87,13 @@ android {
         }
     }
 
+    testOptions {
+        // Unit tests run against the mockable android.jar; let android stubs used on tested
+        // paths (e.g. android.util.Log in GeminiLiveWebSocket) return defaults instead of
+        // throwing "not mocked". Test-only: production behavior is unchanged.
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         // AndroidX Lifecycle 2.8.6's NullSafeMutableLiveData detector crashes under this project's Kotlin 2.0 UAST.
         // Keep all other lint checks enabled while that upstream detector is incompatible.
@@ -115,6 +122,8 @@ tasks.matching { it.name == "packageRelease" }.configureEach {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Custom Tabs for the MCP OAuth 2.1 browser authorization flow (Phase 9).
+    implementation("androidx.browser:browser:1.8.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.6")

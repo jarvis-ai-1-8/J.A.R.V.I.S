@@ -37,6 +37,15 @@ import com.jarvis.assistant.audio.AudioPlayer
 import com.jarvis.assistant.audio.AudioRecorder
 import com.jarvis.assistant.data.model.ConversationState
 import com.jarvis.assistant.network.GeminiLiveWebSocket
+import com.jarvis.assistant.plugin.mcp.McpExecutionHistory
+import com.jarvis.assistant.plugin.mcp.McpExecutionOutcome
+import com.jarvis.assistant.plugin.mcp.McpExecutionRequest
+import com.jarvis.assistant.plugin.mcp.McpExecutionStatus
+import com.jarvis.assistant.plugin.mcp.McpPendingConfirmation
+import com.jarvis.assistant.plugin.mcp.McpServerManager
+import com.jarvis.assistant.plugin.mcp.McpToolExecutor
+import com.jarvis.assistant.plugin.mcp.McpToolRegistry
+import com.jarvis.assistant.plugin.mcp.SharedPrefsMcpExecutionHistoryStore
 import com.jarvis.assistant.ui.home.MainActivity
 import com.jarvis.assistant.util.PermissionHelper
 import com.jarvis.assistant.util.PromptGenerator
@@ -250,6 +259,24 @@ class JarvisConversationService : Service() {
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
 
+        /**
+         * Phase 5: asks a live session to re-read MCP server state and rebuild its Gemini tool
+         * declarations when they changed. No-op when no session instance is running.
+         */
+        fun refreshMcpDeclarationsOnActiveInstance() {
+            activeInstance?.refreshMcpDeclarations()
+        }
+
+        /**
+         * Phase 6: approves or declines a pending MCP confirmation from a Boss-facing UI.
+         * Returns false when no service instance is running or [requestId] is not the pending
+         * request (an unknown/foreign id can never trigger an execution).
+         */
+        fun confirmMcpExecutionOnActiveInstance(requestId: String, approved: Boolean): Boolean {
+            val instance = activeInstance ?: return false
+            return instance.approvePendingMcpConfirmation(requestId, approved)
+        }
+
         fun sendTextMessage(text: String): TextMessageResult {
             val clean = text.trim()
             if (clean.isEmpty()) return TextMessageResult.REJECTED
@@ -280,6 +307,18 @@ class JarvisConversationService : Service() {
     private var audioRecorder: AudioRecorder? = null
     private var audioPlayer: AudioPlayer? = null
     private var liveWebSocket: GeminiLiveWebSocket? = null
+    /**
+     * Registry of MCP tools that may be declared to the live session (Phase 5). Built once per
+     * service, refreshed before every session connect.
+     */
+    private var mcpToolRegistry: McpToolRegistry? = null
+    /** Shared manager for MCP server state (Phase 3); connection state is process-wide. */
+    private var mcpServerManager: McpServerManager? = null
+    /** Phase 6: the single gate that executes MCP tool calls (permissions + confirmation). */
+    private var mcpToolExecutor: McpToolExecutor? = null
+    /** Phase 6: an ASK/sensitive MCP tool waiting for the Boss's explicit yes/no. */
+    @Volatile
+    private var pendingMcpConfirmation: McpPendingConfirmation? = null
     private var inactivityJob: Job? = null
     private val currentTurnAssistantText = StringBuilder()
     private val currentTurnUserText = StringBuilder()
@@ -490,6 +529,8 @@ class JarvisConversationService : Service() {
      */
     fun cancelAllActiveTools() {
         Log.i("JarvisService", "cancelAllActiveTools: Aborting all active and pending tool calls (${activeToolJobs.size} jobs)")
+        // Phase 6: a stopped session must not leave an MCP confirmation that could fire later.
+        pendingMcpConfirmation = null
         com.jarvis.assistant.automation.agent.AgentTaskEngine.requestCancellation()
         isAutonomousContinuationTurn = false
         synchronized(autonomousAudioLock) {
@@ -877,6 +918,20 @@ class JarvisConversationService : Service() {
 
         serviceScope.launch(Dispatchers.IO) {
             val systemPrompt = generateCurrentSystemPrompt()
+            // Phase 5/6: collect MCP tools that may be declared to Gemini (enabled + connected
+            // + not DENY) and build the executor that will run them. Off the main thread.
+            val mcpManager = mcpServerManager
+                ?: McpServerManager(applicationContext).also { mcpServerManager = it }
+            val mcpRegistry = mcpToolRegistry
+                ?: McpToolRegistry(mcpManager).also { mcpToolRegistry = it }
+            val mcpExecutor = mcpToolExecutor
+                ?: McpToolExecutor(
+                    registry = mcpRegistry,
+                    serverManager = mcpManager,
+                    history = McpExecutionHistory(SharedPrefsMcpExecutionHistoryStore(applicationContext))
+                ).also { mcpToolExecutor = it }
+            mcpRegistry.refresh()
+            mcpExecutor.expireOverdue()
 
             withContext(Dispatchers.Main) {
                 if (!_isSessionOn.value) return@withContext
@@ -886,6 +941,7 @@ class JarvisConversationService : Service() {
                     voiceName = preferences.voice,
                     systemPrompt = systemPrompt,
                     customEndpoint = preferences.customEndpoint,
+                    mcpDeclarationProvider = { mcpRegistry.snapshotDeclarations() },
                     listener = object : GeminiLiveWebSocket.Listener {
                         override fun onConnectionStateChanged(status: String) {
                             _connectionStatus.value = status
@@ -1691,10 +1747,133 @@ class JarvisConversationService : Service() {
     private var pendingGenericCommand: com.jarvis.assistant.automation.command.JarvisCommand? = null
 
     /**
+     * Phase 5: re-reads MCP server state (add/remove/connect/disconnect/permission changes)
+     * and, when the declaration set changed, rebuilds the live session's Gemini tool
+     * declarations through the existing reconnect path.
+     */
+    fun refreshMcpDeclarations() {
+        serviceScope.launch(Dispatchers.IO) {
+            val registry = mcpToolRegistry ?: return@launch
+            registry.refresh()
+            liveWebSocket?.notifyMcpRegistryChanged()
+        }
+    }
+
+    /**
+     * Phase 6: validates that [requestId] is the confirmation currently pending on this
+     * instance, then runs the Boss's decision. A stale or foreign id is rejected without
+     * executing anything (confirmation-bypass protection).
+     */
+    private fun approvePendingMcpConfirmation(requestId: String, approved: Boolean): Boolean {
+        val pending = pendingMcpConfirmation ?: return false
+        if (pending.requestId != requestId) return false
+        runMcpConfirmation(requestId, approved, pending.callId, pending.namespacedName)
+        return true
+    }
+
+    /**
+     * Phase 6: resolves an `mcp_*` tool name through [McpToolRegistry] and executes it via
+     * [McpToolExecutor] (fresh permission gate, Boss confirmation for ASK/sensitive tools,
+     * bounded timeout, sanitized result, persistent history, duplicate-call protection).
+     */
+    private fun executeMcpToolCall(callId: String, name: String, args: JSONObject) {
+        val executor = mcpToolExecutor
+        if (executor == null) {
+            Log.w("JarvisService", "MCP tool call '$name' refused: MCP execution is not initialized.")
+            liveWebSocket?.sendToolResponse(callId, name, JSONObject().apply {
+                put("success", false)
+                put("message", "MCP execution is not available in this session.")
+            })
+            return
+        }
+        val job = serviceScope.launch(Dispatchers.IO) {
+            val thisJob = coroutineContext[Job]
+            if (thisJob != null) activeToolJobs.add(thisJob)
+            try {
+                toolExecutionMutex.withLock {
+                    if (!isActive) return@withLock
+                    isExecutingTool = true
+                    try {
+                        val outcome = executor.execute(McpExecutionRequest(callId, name, args))
+                        dispatchMcpOutcome(callId, name, outcome)
+                    } finally {
+                        isExecutingTool = false
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                Log.i("JarvisService", "MCP tool call '$name' (callId=$callId) was cancelled.")
+                throw e
+            } catch (e: Exception) {
+                // Last-resort guard: never let an MCP failure crash the conversation.
+                Log.e("JarvisService", "MCP tool call '$name' failed unexpectedly: ${e.message}", e)
+                liveWebSocket?.sendToolResponse(callId, name, JSONObject().apply {
+                    put("success", false)
+                    put("message", "MCP tool execution failed unexpectedly.")
+                })
+            } finally {
+                if (thisJob != null) activeToolJobs.remove(thisJob)
+            }
+        }
+        activeToolJob = job
+    }
+
+    /** Sends an executor outcome to Gemini and tracks any pending Boss confirmation. */
+    private fun dispatchMcpOutcome(callId: String, name: String, outcome: McpExecutionOutcome) {
+        if (outcome.status == McpExecutionStatus.CONFIRMATION_REQUIRED) {
+            val confirmationId = outcome.confirmationId
+            pendingMcpConfirmation = confirmationId?.let { mcpToolExecutor?.pendingConfirmation(it) }
+            Log.i("JarvisService", "MCP tool '$name' (callId=$callId) awaits Boss confirmation id=$confirmationId")
+        } else {
+            if (pendingMcpConfirmation?.callId == callId) pendingMcpConfirmation = null
+            Log.i("JarvisService", "MCP tool '$name' (callId=$callId) -> ${outcome.status}: ${outcome.message}")
+        }
+        liveWebSocket?.sendToolResponse(
+            callId,
+            name,
+            outcome.response ?: JSONObject().put("success", false).put("message", outcome.message)
+        )
+    }
+
+    /**
+     * Runs the Boss's explicit yes/no for [requestId] and sends the final tool response to
+     * Gemini. Used by both the owner-verified voice path and the UI companion API.
+     */
+    private fun runMcpConfirmation(requestId: String, approved: Boolean, callId: String, namespacedName: String) {
+        val executor = mcpToolExecutor ?: return
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                toolExecutionMutex.withLock {
+                    val outcome = executor.confirm(requestId, approved)
+                    if (pendingMcpConfirmation?.requestId == requestId) pendingMcpConfirmation = null
+                    liveWebSocket?.sendToolResponse(
+                        callId,
+                        namespacedName,
+                        outcome.response ?: JSONObject().put("success", false).put("message", outcome.message)
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("JarvisService", "MCP confirmation $requestId failed: ${e.message}", e)
+                liveWebSocket?.sendToolResponse(callId, namespacedName, JSONObject().apply {
+                    put("success", false)
+                    put("message", "MCP confirmation could not be processed.")
+                })
+            }
+        }
+    }
+
+    /**
      * Executes a tool call from Gemini. Called both from the direct onToolCall path
      * (when owner is already verified) and from processPendingToolCalls (after verification completes).
      */
     private fun handleToolCallExecution(callId: String, name: String, args: JSONObject) {
+        // Phase 6 boundary: MCP tools resolve through the registry and execute through the
+        // permission/confirmation gate. DENY and unregistered names are refused there.
+        if (name.startsWith(McpToolRegistry.NAME_PREFIX)) {
+            executeMcpToolCall(callId, name, args)
+            return
+        }
         val job = serviceScope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
             if (thisJob != null) activeToolJobs.add(thisJob)
@@ -2785,7 +2964,8 @@ class JarvisConversationService : Service() {
         Log.d("JarvisService", "checkAndExecuteCommand: '$cleanSpeech'")
 
         val app = application as? JarvisApp ?: return
-        val isAwaitingConfirm = app.whatsAppAssistant.hasPendingDraft() || pendingGenericCommand != null
+        val isAwaitingConfirm = app.whatsAppAssistant.hasPendingDraft() || pendingGenericCommand != null ||
+            pendingMcpConfirmation != null
         val isAwaitingDisambig = app.whatsAppAssistant.isAwaitingDisambiguation()
 
         val parsed = com.jarvis.assistant.automation.command.CommandParser.parse(
@@ -2795,6 +2975,20 @@ class JarvisConversationService : Service() {
         )
 
         val cmd = parsed.command
+
+        // Phase 6: the Boss's explicit yes/no to a pending MCP confirmation. This path only
+        // runs for the verified owner voice, and the executor re-checks permission, expiry
+        // and single-use before anything executes.
+        if (cmd is com.jarvis.assistant.automation.command.JarvisCommand.ConfirmAction && pendingMcpConfirmation != null) {
+            lastHandledCommandText = cleanSpeech
+            val mcpPending = pendingMcpConfirmation
+            pendingMcpConfirmation = null
+            if (mcpPending != null) {
+                Log.i("JarvisService", "Boss ${if (cmd.confirmed) "approved" else "declined"} MCP confirmation ${mcpPending.requestId} for '${mcpPending.toolName}'")
+                runMcpConfirmation(mcpPending.requestId, cmd.confirmed, mcpPending.callId, mcpPending.namespacedName)
+            }
+            return
+        }
 
         // A generic pending confirmation (e.g. an unclear "play X" request) takes
         // priority over a WhatsApp draft confirmation if somehow both are pending.

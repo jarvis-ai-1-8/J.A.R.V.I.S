@@ -371,6 +371,61 @@ class GitHubAuthManager internal constructor(
     fun listIssues(owner: String, repo: String): Result<List<GitHubIssue>> =
         withAuthenticatedToken { token -> api.listIssues(token, owner, repo) }
 
+    fun getRepository(owner: String, repo: String): Result<com.jarvis.assistant.plugin.github.GitHubRepoDetails> =
+        withAuthenticatedToken { token -> api.getRepository(token, owner, repo) }
+    fun searchRepositories(query: String): Result<List<GitHubRepo>> =
+        withAuthenticatedToken { token -> api.searchRepositories(token, query) }
+    fun createRepository(name: String, description: String?, privateRepo: Boolean): Result<GitHubRepo> =
+        withAuthenticatedToken { token -> api.createRepository(token, name, description, privateRepo) }
+    fun listContents(owner: String, repo: String, path: String = "", ref: String? = null): Result<List<com.jarvis.assistant.plugin.github.GitHubContentItem>> =
+        withAuthenticatedToken { token -> api.listRepoContents(token, owner, repo, path, ref) }
+    fun getFile(owner: String, repo: String, path: String, ref: String? = null): Result<com.jarvis.assistant.plugin.github.GitHubContentItem> =
+        withAuthenticatedToken { token -> api.getFileContent(token, owner, repo, path, ref) }
+    fun putFile(owner: String, repo: String, path: String, message: String, contentBase64: String, branch: String?, sha: String?): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.createOrUpdateFile(token, owner, repo, path, message, contentBase64, branch, sha) }
+    fun createIssue(owner: String, repo: String, title: String, body: String?): Result<GitHubIssue> =
+        withAuthenticatedToken { token -> api.createIssue(token, owner, repo, title, body) }
+    fun commentIssue(owner: String, repo: String, issueNumber: Int, body: String): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.commentIssue(token, owner, repo, issueNumber, body) }
+    fun updateIssue(owner: String, repo: String, issueNumber: Int, title: String?, body: String?, state: String?): Result<GitHubIssue> =
+        withAuthenticatedToken { token -> api.updateIssue(token, owner, repo, issueNumber, title, body, state) }
+    fun listPullRequests(owner: String, repo: String, state: String = "open"): Result<List<com.jarvis.assistant.plugin.github.GitHubPullRequest>> =
+        withAuthenticatedToken { token -> api.listPullRequests(token, owner, repo, state) }
+    fun getPullRequest(owner: String, repo: String, number: Int): Result<com.jarvis.assistant.plugin.github.GitHubPullRequest> =
+        withAuthenticatedToken { token -> api.getPullRequest(token, owner, repo, number) }
+    fun createPullRequest(owner: String, repo: String, title: String, head: String, base: String, body: String?, draft: Boolean = false): Result<com.jarvis.assistant.plugin.github.GitHubPullRequest> =
+        withAuthenticatedToken { token -> api.createPullRequest(token, owner, repo, title, head, base, body, draft) }
+    fun commentPullRequest(owner: String, repo: String, number: Int, body: String): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.commentPullRequest(token, owner, repo, number, body) }
+    fun mergePullRequest(owner: String, repo: String, number: Int, method: String = "merge"): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.mergePullRequest(token, owner, repo, number, method) }
+    fun listWorkflows(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubWorkflow>> =
+        withAuthenticatedToken { token -> api.listWorkflows(token, owner, repo) }
+    fun listWorkflowRuns(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubWorkflowRun>> =
+        withAuthenticatedToken { token -> api.listWorkflowRuns(token, owner, repo) }
+    fun rerunWorkflow(owner: String, repo: String, runId: Long): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.rerunWorkflowRun(token, owner, repo, runId) }
+    fun cancelWorkflow(owner: String, repo: String, runId: Long): Result<com.jarvis.assistant.plugin.github.GitHubActionResult> =
+        withAuthenticatedToken { token -> api.cancelWorkflowRun(token, owner, repo, runId) }
+    fun listReleases(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubRelease>> =
+        withAuthenticatedToken { token -> api.listReleases(token, owner, repo) }
+    fun createRelease(owner: String, repo: String, tagName: String, name: String?, body: String?, draft: Boolean, prerelease: Boolean): Result<com.jarvis.assistant.plugin.github.GitHubRelease> =
+        withAuthenticatedToken { token -> api.createRelease(token, owner, repo, tagName, name, body, draft, prerelease) }
+    fun listNotifications(): Result<List<com.jarvis.assistant.plugin.github.GitHubNotification>> =
+        withAuthenticatedToken { token -> api.listNotifications(token) }
+    fun listStarred(): Result<List<GitHubRepo>> =
+        withAuthenticatedToken { token -> api.listStarredRepositories(token) }
+    fun listOrgs(): Result<List<com.jarvis.assistant.plugin.github.GitHubOrg>> =
+        withAuthenticatedToken { token -> api.listOrganizations(token) }
+    fun listDependabotAlerts(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubSecurityAlert>> =
+        withAuthenticatedToken { token -> api.listDependabotAlerts(token, owner, repo) }
+    fun listCodeScanningAlerts(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubSecurityAlert>> =
+        withAuthenticatedToken { token -> api.listCodeScanningAlerts(token, owner, repo) }
+    fun listSecretScanningAlerts(owner: String, repo: String): Result<List<com.jarvis.assistant.plugin.github.GitHubSecurityAlert>> =
+        withAuthenticatedToken { token -> api.listSecretScanningAlerts(token, owner, repo) }
+    fun rateLimit(): Result<Map<String, Any?>> =
+        withAuthenticatedToken { token -> api.getRateLimitStatus(token) }
+
     private inline fun <T> withAuthenticatedToken(block: (String) -> T): Result<T> {
         val token = tokenStore.getString(KEY_ACCESS_TOKEN)
         if (token.isNullOrBlank()) {

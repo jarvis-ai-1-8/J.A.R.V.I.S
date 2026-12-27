@@ -53,6 +53,12 @@ class AutomationHubTest {
         override fun gmailUpdateDraft(draftId: String, to: String, subject: String, body: String, threadId: String?): Result<GmailDraft> = Result.failure(UnsupportedOperationException())
         override fun gmailSendDraft(draftId: String): Result<GmailMessageDetail> = Result.failure(UnsupportedOperationException())
         override fun gmailSendEmail(to: String, subject: String, body: String, threadId: String?): Result<GmailMessageDetail> = Result.failure(UnsupportedOperationException())
+
+        override fun discordPersonalProfile(): Result<com.jarvis.assistant.plugin.discord.DiscordUserProfile> = Result.failure(UnsupportedOperationException("unused"))
+        override fun discordPersonalStatus(): Map<String, Any?> = mapOf("connected" to false)
+        override fun discordBotStatus(): Map<String, Any?> = mapOf("configured" to false, "connected" to false)
+        override fun discordBotTriggerEvent(message: String?): Result<com.jarvis.assistant.plugin.discord.DiscordWebhookResult> = Result.failure(UnsupportedOperationException("unused"))
+        override fun discordBotSendMessage(message: String): Result<com.jarvis.assistant.plugin.discord.DiscordWebhookResult> = Result.failure(UnsupportedOperationException("unused"))
     }
 
     private fun readyManager(vararg pluginIds: String): PluginManager {

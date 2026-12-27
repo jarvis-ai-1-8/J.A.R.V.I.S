@@ -184,6 +184,7 @@ class PluginManager(
         return when (def.id) {
             "github" -> PluginActionResult.Error("Use the GitHub sign-in flow to connect this plugin.")
             "gmail" -> PluginActionResult.Error("Use the Gmail sign-in flow to connect this plugin.")
+            "discord" -> PluginActionResult.Error("Use the Discord plugin screen to connect a personal account or BotGhost bot.")
             else -> PluginActionResult.Error("${def.name} connection setup is not available yet.")
         }
     }

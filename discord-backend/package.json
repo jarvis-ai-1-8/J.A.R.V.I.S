@@ -1,0 +1,19 @@
+{
+  "name": "discord-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Discord gateway backend for JARVIS AI",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "start": "node src/index.js",
+    "start:local": "node --env-file=.env src/index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.29.0"
+  }
+}

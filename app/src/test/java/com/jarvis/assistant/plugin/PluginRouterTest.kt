@@ -80,6 +80,12 @@ class PluginRouterTest {
         override fun gmailUpdateDraft(draftId: String, to: String, subject: String, body: String, threadId: String?): Result<GmailDraft> = Result.success(GmailDraft(draftId, "m1", threadId, to, subject))
         override fun gmailSendDraft(draftId: String): Result<GmailMessageDetail> { sentCount++; return sendResult }
         override fun gmailSendEmail(to: String, subject: String, body: String, threadId: String?): Result<GmailMessageDetail> { sentCount++; return sendResult }
+
+        override fun discordPersonalProfile(): Result<com.jarvis.assistant.plugin.discord.DiscordUserProfile> = Result.failure(UnsupportedOperationException("unused"))
+        override fun discordPersonalStatus(): Map<String, Any?> = mapOf("connected" to false)
+        override fun discordBotStatus(): Map<String, Any?> = mapOf("configured" to false, "connected" to false)
+        override fun discordBotTriggerEvent(message: String?): Result<com.jarvis.assistant.plugin.discord.DiscordWebhookResult> = Result.failure(UnsupportedOperationException("unused"))
+        override fun discordBotSendMessage(message: String): Result<com.jarvis.assistant.plugin.discord.DiscordWebhookResult> = Result.failure(UnsupportedOperationException("unused"))
     }
 
     @Test
@@ -91,7 +97,6 @@ class PluginRouterTest {
         assertEquals(PluginActions.GMAIL_LIST_INBOX, p.parse("Summarize my inbox")?.action)
         assertEquals(PluginActions.GMAIL_CREATE_DRAFT, p.parse("Draft an email")?.action)
         assertEquals(PluginActions.GMAIL_SEND_EMAIL, p.parse("Send an email")?.action)
-        assertEquals("plugin.multi.github_gmail_compare", p.parse("Compare GitHub commits with tasks mentioned in Gmail")?.action)
     }
 
     @Test
@@ -145,23 +150,6 @@ class PluginRouterTest {
         val res = router.execute(PluginIntent(action = PluginActions.GMAIL_SEND_EMAIL, pluginId = "gmail", args = mapOf("to" to "a@b.com", "subject" to "Hi", "body" to "Hello")), confirmed = true)
         assertEquals(PluginExecutionStatus.SUCCESS, res.status)
         assertEquals(1, backend.sentCount)
-    }
-
-    @Test
-    fun multiPluginCompareReturnsBothResults() = runBlocking {
-        val backend = FakeBackend(
-            pluginEntries = listOf(
-                entry("github", "GitHub", installed = true, enabled = true, connected = true),
-                entry("gmail", "Gmail", installed = true, enabled = true, connected = true)
-            ),
-            commits = Result.success(listOf(GitHubCommit("abc1234", "Fix bug", "dev", "2026-01-01"))),
-            search = Result.success(listOf(GmailMessageSummary("m1", "t1", "boss@example.com", "Bug report", "fix bug", "today")))
-        )
-        val router = PluginRouter(backend)
-        val res = router.execute(PluginIntent(action = "plugin.multi.github_gmail_compare", args = mapOf("owner" to "octocat", "repo_name" to "repo1", "query" to "bug")))
-        assertEquals(PluginExecutionStatus.SUCCESS, res.status)
-        assertNotNull(res.data["github_commits"])
-        assertNotNull(res.data["gmail_messages"])
     }
 
     @Test

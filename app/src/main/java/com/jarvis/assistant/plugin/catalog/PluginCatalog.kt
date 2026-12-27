@@ -12,7 +12,7 @@ object PluginCatalog {
     val GITHUB = PluginDefinition(
         id = "github",
         name = "GitHub",
-        description = "Connect GitHub to let JARVIS work with repositories, branches, commits, issues, and pull requests.",
+        description = "Connect GitHub for account access, repositories, issues, pull requests, workflows, releases, and GitHub CLI/MCP operations.",
         provider = "GitHub",
         version = "1.0.0",
         requiresConnection = true,
@@ -22,9 +22,9 @@ object PluginCatalog {
             PluginCapability("github.read_commits", "Read commits", "Read recent commit history for repositories you authorize."),
             PluginCapability("github.read_issues", "Read issues", "Read issue details and status."),
             PluginCapability("github.read_pull_requests", "Read pull requests", "Read pull request details and review status."),
-            PluginCapability("github.cli", "GitHub CLI", "Run validated GitHub CLI repo, issue, pull request, workflow, release, and API operations; mutations require confirmation.")
+            PluginCapability("github.cli", "GitHub CLI", "Run validated GitHub CLI repo, issue, pull request, workflow, release, and API operations; mutations require confirmation."),
+            PluginCapability("github.mcp", "GitHub MCP", "Use configured GitHub MCP servers/tools through the shared MCP infrastructure.")
         ),
-        // GitHub account identity is filled automatically after device-flow sign-in.
         configFields = emptyList()
     )
 
@@ -95,11 +95,28 @@ object PluginCatalog {
         )
     )
 
+    val DISCORD = PluginDefinition(
+        id = "discord",
+        name = "Discord",
+        description = "Connect a personal Discord account (official OAuth2) and/or a BotGhost-hosted Discord bot webhook.",
+        provider = "Discord / BotGhost",
+        version = "1.0.0",
+        requiresConnection = true,
+        capabilities = listOf(
+            PluginCapability("discord.personal_profile", "Personal account profile", "Read your Discord profile after official OAuth2 sign-in (identify scope)."),
+            PluginCapability("discord.bot_status", "BotGhost status", "Check configured BotGhost webhook connection status."),
+            PluginCapability("discord.bot_trigger_event", "Trigger BotGhost event", "Trigger a configured BotGhost webhook event (confirmation required)."),
+            PluginCapability("discord.bot_send_message", "Send Discord message via BotGhost", "Send an approved message through a configured BotGhost event (confirmation required).")
+        ),
+        configFields = emptyList()
+    )
+
     fun all(): List<PluginDefinition> = listOf(
         GITHUB,
         GMAIL,
         GOOGLE_CALENDAR,
-        GOOGLE_DRIVE
+        GOOGLE_DRIVE,
+        DISCORD
     )
 
     fun findById(id: String): PluginDefinition? = all().find { it.id == id }

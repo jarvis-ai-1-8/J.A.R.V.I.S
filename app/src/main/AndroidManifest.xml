@@ -74,8 +74,45 @@
         <activity android:name=".ui.settings.HandsFreeActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.music.MusicActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".plugin.ui.PluginCenterActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <!-- OAuth 2.1 redirect target for MCP authorization (private-use scheme, RFC 8252).
+             Exported only so the browser can return the code; it forwards the URI to the
+             in-process coordinator and finishes without logging anything. -->
+        <activity
+            android:name=".plugin.mcp.McpOAuthRedirectActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="jarvismcp"
+                    android:host="oauth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
         <activity android:name=".plugin.github.GitHubPluginActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".plugin.gmail.GmailPluginActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".plugin.discord.DiscordPluginActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <!-- OAuth redirect for Discord personal-account sign-in (public client + PKCE). -->
+        <activity
+            android:name=".plugin.discord.DiscordOAuthRedirectActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="jarvisdiscord"
+                    android:host="oauth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
         <activity android:name=".plugin.automationhub.AutomationHubActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
 
         <service

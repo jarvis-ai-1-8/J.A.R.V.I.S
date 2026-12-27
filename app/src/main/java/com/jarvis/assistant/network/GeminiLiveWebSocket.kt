@@ -3,6 +3,9 @@ package com.jarvis.assistant.network
 import android.util.Base64
 import android.util.Log
 import com.jarvis.assistant.data.model.*
+import com.jarvis.assistant.plugin.mcp.McpDeclarationLimits
+import com.jarvis.assistant.plugin.mcp.McpDeclarationSnapshot
+import com.jarvis.assistant.plugin.mcp.McpGeminiDeclarationComposer
 import kotlinx.coroutines.*
 import okhttp3.*
 import okio.ByteString
@@ -18,7 +21,9 @@ class GeminiLiveWebSocket(
     private val voiceName: String,
     private val systemPrompt: String,
     private val customEndpoint: String = "",
-    private val listener: Listener
+    private val listener: Listener,
+    private val mcpDeclarationProvider: (() -> McpDeclarationSnapshot)? = null,
+    private val mcpLimits: McpDeclarationLimits = McpDeclarationLimits.DEFAULT
 ) {
     interface Listener {
         fun onConnectionStateChanged(status: String)
@@ -59,6 +64,10 @@ class GeminiLiveWebSocket(
     private var sessionRenewalJob: Job? = null
     private var reconnectJob: Job? = null
     var promptProvider: (() -> String)? = null
+
+    /** MCP registry generation baked into the setup payload last sent to Gemini. */
+    @Volatile
+    private var lastMcpGeneration: Long = -1L
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
 
@@ -235,623 +244,689 @@ class GeminiLiveWebSocket(
                     }
                 })
                 put("tools", JSONArray().put(JSONObject().apply {
-                    put("functionDeclarations", JSONArray().apply {
-                        // 1. open_app
-                        put(JSONObject().apply {
-                            put("name", "open_app")
-                            put("description", "Opens an app installed on the user's phone, e.g. YouTube, WhatsApp, Camera, Settings. If multiple instances exist, app_number specifies 1 or 2.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("app_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The name of the app to open (e.g. \"YouTube\", \"WhatsApp\", \"Instagram\").")
-                                    })
-                                    put("app_number", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Optional 1-based index (1 or 2) when opening a dual/cloned app instance.")
-                                    })
-                                })
-                                put("required", JSONArray().put("app_name"))
-                            })
-                        })
-
-                        // 2. open_website
-                        put(JSONObject().apply {
-                            put("name", "open_website")
-                            put("description", "Opens one or more websites/URLs in Google Chrome in separate tabs. Use whenever the user asks to open a website, visit a URL, or open multiple websites/URLs in different tabs (e.g. \"open github.com and names21st.dev in different tabs\", \"open website google.com\", \"open vercel.com\").")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("urls", JSONObject().apply {
-                                        put("type", "ARRAY")
-                                        put("description", "Array of website URLs or domain names to open, each in its own tab (e.g. [\"github.com\", \"names21st.dev\"]).")
-                                        put("items", JSONObject().apply { put("type", "STRING") })
-                                    })
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Optional string containing the website URL(s) or query.")
-                                    })
-                                })
-                            })
-                        })
-
-                        // 3. search_in_chrome
-                        put(JSONObject().apply {
-                            put("name", "search_in_chrome")
-                            put("description", "Opens Google Chrome and searches for a topic/question, or opens a website URL in a tab (e.g. \"search xyz in Chrome\", \"google xyz\").")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Query or topic to search in Google Chrome, or website URL.")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 4. search_and_play_youtube
-                        put(JSONObject().apply {
-                            put("name", "search_and_play_youtube")
-                            put("description", "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use ONLY when the user explicitly asks to play on YouTube (e.g. play X on youtube, open this song on youtube, YouTube pe X chalao). For normal play requests use search_and_play_music. CRITICAL RULE: Only use this tool when the user explicitly mentions YouTube; otherwise use search_and_play_music. STRICT PROHIBITION: NEVER use this tool when the user does not explicitly ask for YouTube.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "What video/song to search for and immediately play, e.g. \"Tum Hi Ho Arijit Singh\".")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 5. search_youtube
-                        put(JSONObject().apply {
-                            put("name", "search_youtube")
-                            put("description", "Opens YouTube and searches for a topic/query, displaying the SEARCH RESULTS SCREEN ONLY WITHOUT auto-playing or tapping any video. Use ONLY when the user explicitly asks to SEARCH on YouTube without asking to play (e.g. \"search this on YouTube\", \"YouTube pe search karo xyz\", \"search Python tutorial on YouTube\"). NEVER use this tool when the user says to play a video or song.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The query/topic to search on YouTube, e.g. \"Python tutorial\", \"latest news\".")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 6. search_and_play_music (internal Music Center, default for normal play requests)
-                        put(JSONObject().apply {
-                            put("name", "search_and_play_music")
-                            put("description", "Searches the internal JARVIS Music Center providers (NewPipe/Piped) and OPENS AND PLAYS the requested song or video inside JARVIS. Use whenever the user asks to PLAY a song or video without mentioning YouTube (e.g. play Tum Hi Ho, play XYZ, Play Telugu songs). CRITICAL RULE: For normal play requests use this tool, NEVER search_and_play_youtube. STRICT PROHIBITION: NEVER use this tool when the user explicitly asks for YouTube.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "What song or video to search for and immediately play.")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 7. search_music (internal search without playing)
-                        put(JSONObject().apply {
-                            put("name", "search_music")
-                            put("description", "Searches the internal JARVIS Music Center providers and returns matching songs or videos without playing them. Use when the user asks to search songs or artists without asking to play.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The query or topic to search internally.")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 8. music_status (reports the actual internal player state)
-                        put(JSONObject().apply {
-                            put("name", "music_status")
-                            put("description", "Reports the actual current state of the internal JARVIS Music Center player: current track, playing or paused, position, duration and any playback error.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                })
-                                put("required", JSONArray())
-                            })
-                        })
-
-                        // 6. youtube_accessibility_action
-                        put(JSONObject().apply {
-                            put("name", "youtube_accessibility_action")
-                            put("description", "Performs an in-app YouTube action using accessibility: skipping an ad ('skip_ad'), liking the video ('like'), subscribing to the channel ('subscribe'), opening the channel ('open_channel'), or toggling fullscreen ('fullscreen').")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("enum", JSONArray().apply {
-                                            put("skip_ad"); put("like"); put("subscribe"); put("open_channel"); put("fullscreen"); put("click_first")
-                                        })
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 7. media_playback_control
-                        put(JSONObject().apply {
-                            put("name", "media_playback_control")
-                            put("description", "Controls whatever video/audio is currently playing (e.g. YouTube): play, pause, next, previous, stop.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("enum", JSONArray().apply {
-                                            put("play"); put("pause"); put("next"); put("previous"); put("stop")
-                                        })
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 8. send_whatsapp_message
-                        put(JSONObject().apply {
-                            put("name", "send_whatsapp_message")
-                            put("description", "Opens WhatsApp and queues sending a text to a named contact (e.g. \"message Rahul that I will be late\"). The tool response distinguishes opening/queuing from a verified send; inspect the current chat before claiming the message was sent. If 2 WhatsApp apps exist and app_number is not specified, ask the user which one.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("recipient_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Name of the contact as spoken by the user (e.g. \"Rahul\", \"Priya\", \"Dad\").")
-                                    })
-                                    put("message", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The text message content to send to the recipient.")
-                                    })
-                                    put("app_number", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
-                                    })
-                                    put("confirmed", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "True if user already confirmed sending.")
-                                    })
-                                })
-                                put("required", JSONArray().apply { put("recipient_name"); put("message") })
-                            })
-                        })
-
-                        // 9. whatsapp_call
-                        put(JSONObject().apply {
-                            put("name", "whatsapp_call")
-                            put("description", "Initiates a WhatsApp voice call or WhatsApp video call to a contact (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\").")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("recipient_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Name of the contact to call as spoken by the user.")
-                                    })
-                                    put("call_type", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "\"voice\" for voice call or \"video\" for video call.")
-                                    })
-                                    put("app_number", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
-                                    })
-                                    put("confirmed", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "True if user already confirmed calling.")
-                                    })
-                                })
-                                put("required", JSONArray().apply { put("recipient_name"); put("call_type") })
-                            })
-                        })
-
-                        // 10. call_contact
-                        put(JSONObject().apply {
-                            put("name", "call_contact")
-                            put("description", "Places a standard phone call to a saved contact by spoken name, e.g. \"call mom\", \"call Rahul\", \"phone Dad\".")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("contact_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The contact's name as the user said it, e.g. \"mom\", \"Rahul\".")
-                                    })
-                                })
-                                put("required", JSONArray().put("contact_name"))
-                            })
-                        })
-
-                        // 11. set_volume
-                        put(JSONObject().apply {
-                            put("name", "set_volume")
-                            put("description", "Adjusts media volume on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
-                                    })
-                                    put("percentage", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Target percentage level from 0 to 100 if specified.")
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 12. set_brightness
-                        put(JSONObject().apply {
-                            put("name", "set_brightness")
-                            put("description", "Adjusts screen brightness on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
-                                    })
-                                    put("percentage", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Target percentage level from 0 to 100 if specified.")
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 13. builtin_chrome_search
-                        put(JSONObject().apply {
-                            put("name", "builtin_chrome_search")
-                            put("description", "Performs invisible, background web research using JARVIS's built-in Chrome engine. Use whenever the user asks a question, topic, real-time factual query, news, weather, or live information that you don't know off-hand.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Search query or topic to look up on the web.")
-                                    })
-                                })
-                                put("required", JSONArray().put("query"))
-                            })
-                        })
-
-                        // 14. go_to_background
-                        put(JSONObject().apply {
-                            put("name", "go_to_background")
-                            put("description", "Sends JARVIS to the background, minimizes the app to the home screen, and enters standby wake-word listening. Use immediately whenever user says 'go to background', 'go background', 'minimize', 'close', 'background me jao', 'go to home screen', 'go to sleep', or 'enter standby'.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject())
-                            })
-                        })
-
-                        // 15. set_flashlight
-                        put(JSONObject().apply {
-                            put("name", "set_flashlight")
-                            put("description", "Turns the phone's torch or flashlight on or off. ALWAYS call this tool unconditionally whenever the user commands to turn on, enable, turn off, or disable the torch/flashlight (e.g. \"turn on flash lite\", \"turn on flashlight\", \"turn off flashlight\", \"torch on\", \"torch off\", \"torch chalu karo\", \"torch band karo\"). NEVER claim it is already on or off without calling this tool.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("enabled", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "True to turn on the torch/flashlight, false to turn it off.")
-                                    })
-                                })
-                                put("required", JSONArray().put("enabled"))
-                            })
-                        })
-
-                        // 16. click_ui_element
-                        put(JSONObject().apply {
-                            put("name", "click_ui_element")
-                            put("description", "Clicks or toggles a specific UI button, switch, link, icon, tab, or element. Prefer a unique current element_id or target_name. When Screen Share is active, normalized coordinates x/y (0-1000) may be used for a clearly visible unlabeled target; the tool checks the hit target and returns whether a screen change was verified. Never treat a dispatched gesture alone as proof of success.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("target_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Label, text, icon name, or description of the UI element to click (e.g., 'Generate', 'Arrow', 'Video', 'Search', 'Install').")
-                                    })
-                                    put("x", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Normalized X coordinate (0-1000) of the visual center of the element on screen.")
-                                    })
-                                    put("y", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Normalized Y coordinate (0-1000) of the visual center of the element on screen.")
-                                    })
-                                    put("element_id", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Optional 1-based element ID if known from current screen state summary.")
-                                    })
-                                    put("is_toggle", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "True if flipping a toggle switch or checkbox.")
-                                    })
-                                    put("description", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Additional visual context.")
-                                    })
-                                })
-                                put("required", JSONArray().put("target_name"))
-                            })
-                        })
-
-                        // 17. type_text
-                        put(JSONObject().apply {
-                            put("name", "type_text")
-                            put("description", "Types text into a grounded input field. The result is successful only when the text is read back from the target; a clipboard paste or dispatched gesture alone is not proof. For Google Flow, use the named prompt field or, only with a confirmed live Screen Share frame, current normalized x/y coordinates of the visible prompt box. Never report text entered unless success=true and verified=true.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("text", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The exact text query or prompt to type.")
-                                    })
-                                    put("x", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Normalized X coordinate (0-1000) of the text box center on screen.")
-                                    })
-                                    put("y", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "Normalized Y coordinate (0-1000) of the text box center on screen.")
-                                    })
-                                    put("target_input_name", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Optional name or hint of the input field (e.g., 'What do you want to create', 'Search').")
-                                    })
-                                    put("submit", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "Whether to submit or press enter after typing.")
-                                    })
-                                })
-                                put("required", JSONArray().put("text"))
-                            })
-                        })
-
-                        // 18. scroll_screen
-                        put(JSONObject().apply {
-                            put("name", "scroll_screen")
-                            put("description", "Scrolls the active screen in a given direction to reveal elements that are offscreen. Supports gentle line-by-line scrolling for inspecting photos and lists.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("direction", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Direction to scroll: 'down', 'up', 'left', or 'right'.")
-                                    })
-                                    put("distance", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Optional scroll distance: 'small' (gentle line-by-line scroll, moves 1-2 rows at a time with zero fling, mandatory for browsing photos and documents), 'medium' (half screen), or 'large' (full page). Defaults to 'small'.")
-                                    })
-                                })
-                                put("required", JSONArray().put("direction"))
-                            })
-                        })
-
-                        // 19. press_key
-                        put(JSONObject().apply {
-                            put("name", "press_key")
-                            put("description", "Executes system-level navigation gestures: 'back', 'home', or 'recents'.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("key", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "The system action: 'back', 'home', or 'recents'.")
-                                    })
-                                })
-                                put("required", JSONArray().put("key"))
-                            })
-                        })
-
-                        // 20. task_completed
-                        put(JSONObject().apply {
-                            put("name", "task_completed")
-                            put("description", "Call this tool only after the user's requested task is visibly confirmed complete. Do not call it right after typing into a search bar; when searching for a chat or file, first open the matching result and verify the resulting screen.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("summary", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Brief summary of what was completed (e.g., 'Opened Bharat's chat on Telegram.').")
-                                    })
-                                })
-                                put("required", JSONArray().put("summary"))
-                            })
-                        })
-
-                        // 21. inspect_screen
-                        put(JSONObject().apply {
-                            put("name", "inspect_screen")
-                            put("description", "Reads the foreground app, screen title, and accessible UI elements (text, buttons, tabs). This tool returns accessibility text, not a visual image. Only claim live visual access when Screen Share is confirmed active and a recent captured frame has been received. Call when you need current accessible labels or element IDs before interacting, or when the user asks about screen content. Do not use for normal conversation.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject())
-                            })
-                        })
-
-                        // 22. github_plugin
-                        put(JSONObject().apply {
-                            put("name", "github_plugin")
-                            put("description", "Uses the installed/enabled GitHub plugin for authenticated GitHub operations. REST API actions: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary. Managed GitHub CLI action: cli with structured group/operation args (auth, repo, issue, pr, workflow, release, api). Never passes raw shell commands or tokens. Mutating/destructive CLI operations require confirmed=true ONLY after explicit Boss confirmation; auth login uses the in-app browser device flow.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "One of: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary, cli")
-                                    })
-                                    put("owner", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Repository owner (required for commits/branches/issues/repo_summary; optional for CLI); may be combined with repo")
-                                    })
-                                    put("repo", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Repository name (required for commits/branches/issues/repo_summary; optional for CLI)")
-                                    })
-                                    put("group", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: one of auth, repo, issue, pr, workflow, release, api")
-                                    })
-                                    put("operation", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: structured operation such as status; list/view; list/view/create/close; list/view/create/merge/close; list/view/run; list/view/create/delete; request/get/head/post/put/patch/delete")
-                                    })
-                                    put("number", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "For action=cli: issue or pull request number where required")
-                                    })
-                                    put("title", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: issue, pull request, or release title")
-                                    })
-                                    put("body", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: issue, pull request, or release body/notes")
-                                    })
-                                    put("state", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: state filter for issue/pr list")
-                                    })
-                                    put("limit", JSONObject().apply {
-                                        put("type", "INTEGER")
-                                        put("description", "For action=cli: result limit (1-100)")
-                                    })
-                                    put("workflow", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: workflow file name/ID for workflow view/run")
-                                    })
-                                    put("ref", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: optional git ref for workflow view/run")
-                                    })
-                                    put("tag", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: release tag for release view/create/delete")
-                                    })
-                                    put("head", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: pull request head branch/owner:branch")
-                                    })
-                                    put("base", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli: optional pull request base branch")
-                                    })
-                                    put("method", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli group=api: HTTP method (GET, HEAD, POST, PUT, PATCH, DELETE)")
-                                    })
-                                    put("endpoint", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli group=api: relative GitHub API endpoint starting with /, e.g. /repos/owner/repo")
-                                    })
-                                    put("json", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "For action=cli group=api: optional JSON request body")
-                                    })
-                                    put("confirmed", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "Must be true only after explicit Boss confirmation for mutating/destructive CLI operations")
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 23. gmail_plugin
-                        put(JSONObject().apply {
-                            put("name", "gmail_plugin")
-                            put("description", "Uses the installed/enabled Gmail plugin for authenticated Gmail operations. Actions: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email. Sending requires confirmed=true ONLY after explicit Boss confirmation. Never exposes tokens.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "One of: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email")
-                                    })
-                                    put("query", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Gmail search query, e.g. is:unread or from:example newer_than:7d")
-                                    })
-                                    put("message_id", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Gmail message ID for read_message")
-                                    })
-                                    put("draft_id", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Draft ID for update_draft/send_draft")
-                                    })
-                                    put("to", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Recipient email for draft/send")
-                                    })
-                                    put("subject", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Email subject")
-                                    })
-                                    put("body", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Email body text")
-                                    })
-                                    put("thread_id", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Optional Gmail thread ID")
-                                    })
-                                    put("confirmed", JSONObject().apply {
-                                        put("type", "BOOLEAN")
-                                        put("description", "Must be true only after explicit Boss confirmation for send_draft/send_email")
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-                        // 24. plugin_manager
-                        put(JSONObject().apply {
-                            put("name", "plugin_manager")
-                            put("description", "Lists plugins or checks plugin status/capabilities. Actions: list, status.")
-                            put("parameters", JSONObject().apply {
-                                put("type", "OBJECT")
-                                put("properties", JSONObject().apply {
-                                    put("action", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "list or status")
-                                    })
-                                    put("plugin_id", JSONObject().apply {
-                                        put("type", "STRING")
-                                        put("description", "Plugin id for status (github, gmail, google_calendar, google_drive)")
-                                    })
-                                })
-                                put("required", JSONArray().put("action"))
-                            })
-                        })
-
-
-                    })
+                    put("functionDeclarations", buildFunctionDeclarations())
                 }))
             })
         }
         val json = setup.toString()
         Log.d(TAG, "Sending BidiSetup payload to Gemini Live with tools")
         ws.send(json)
+    }
+
+    /**
+     * Combines JARVIS's built-in function declarations with the dynamically discovered MCP
+     * ones. Built-in declarations are always preserved, in order; MCP declarations come from
+     * [mcpDeclarationProvider] (already namespaced, permission-filtered and schema-validated)
+     * and are capped by [mcpLimits]. Every dropped MCP declaration is logged with a reason.
+     */
+    private fun buildFunctionDeclarations(): JSONArray {
+        val builtInArray = buildBuiltInFunctionDeclarations()
+        val builtIns = ArrayList<JSONObject>(builtInArray.length())
+        for (i in 0 until builtInArray.length()) {
+            builtInArray.optJSONObject(i)?.let { builtIns.add(it) }
+        }
+
+        val snapshot = mcpDeclarationProvider?.let { provider ->
+            try {
+                provider()
+            } catch (e: Exception) {
+                Log.w(TAG, "MCP declaration provider failed: ${e.message}")
+                null
+            }
+        } ?: return builtInArray
+
+        lastMcpGeneration = snapshot.generation
+        if (snapshot.notes.isNotEmpty()) {
+            Log.i(TAG, "MCP declaration notes: ${snapshot.notes.joinToString(" | ")}")
+        }
+
+        val composition = McpGeminiDeclarationComposer.compose(builtIns, snapshot.declarations, mcpLimits)
+        for (dropped in composition.droppedMcp) {
+            Log.w(TAG, "MCP declaration dropped: ${dropped.name} (${dropped.reason})")
+        }
+        Log.i(
+            TAG,
+            "Function declarations: ${composition.builtInCount} built-in + " +
+                "${composition.includedMcp.size} MCP (dropped ${composition.droppedMcp.size})"
+        )
+        return composition.declarations
+    }
+
+    /**
+     * Gemini Live has no in-session tool-update message. When the MCP registry changes while
+     * a session is live, close the session so the existing reconnect path rebuilds the setup
+     * payload with the new declarations. No-op when nothing changed or no session is live.
+     */
+    fun notifyMcpRegistryChanged() {
+        val provider = mcpDeclarationProvider ?: return
+        val generation = try {
+            provider().generation
+        } catch (e: Exception) {
+            Log.w(TAG, "MCP declaration provider failed: ${e.message}")
+            return
+        }
+        if (generation == lastMcpGeneration) return
+        if (!isSetupComplete.get() || isManuallyStopped.get()) return
+        Log.i(
+            TAG,
+            "MCP registry changed (generation $lastMcpGeneration -> $generation). " +
+                "Reconnecting to rebuild tool declarations."
+        )
+        try {
+            webSocket?.close(1000, "MCP tool registry changed")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not close session for MCP declaration rebuild: ${e.message}")
+        }
+    }
+
+    private fun buildBuiltInFunctionDeclarations(): JSONArray = JSONArray().apply {
+        // 1. open_app
+        put(JSONObject().apply {
+            put("name", "open_app")
+            put("description", "Opens an app installed on the user's phone, e.g. YouTube, WhatsApp, Camera, Settings. If multiple instances exist, app_number specifies 1 or 2.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("app_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The name of the app to open (e.g. \"YouTube\", \"WhatsApp\", \"Instagram\").")
+                    })
+                    put("app_number", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Optional 1-based index (1 or 2) when opening a dual/cloned app instance.")
+                    })
+                })
+                put("required", JSONArray().put("app_name"))
+            })
+        })
+
+        // 2. open_website
+        put(JSONObject().apply {
+            put("name", "open_website")
+            put("description", "Opens one or more websites/URLs in Google Chrome in separate tabs. Use whenever the user asks to open a website, visit a URL, or open multiple websites/URLs in different tabs (e.g. \"open github.com and names21st.dev in different tabs\", \"open website google.com\", \"open vercel.com\").")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("urls", JSONObject().apply {
+                        put("type", "ARRAY")
+                        put("description", "Array of website URLs or domain names to open, each in its own tab (e.g. [\"github.com\", \"names21st.dev\"]).")
+                        put("items", JSONObject().apply { put("type", "STRING") })
+                    })
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional string containing the website URL(s) or query.")
+                    })
+                })
+            })
+        })
+
+        // 3. search_in_chrome
+        put(JSONObject().apply {
+            put("name", "search_in_chrome")
+            put("description", "Opens Google Chrome and searches for a topic/question, or opens a website URL in a tab (e.g. \"search xyz in Chrome\", \"google xyz\").")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Query or topic to search in Google Chrome, or website URL.")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 4. search_and_play_youtube
+        put(JSONObject().apply {
+            put("name", "search_and_play_youtube")
+            put("description", "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use ONLY when the user explicitly asks to play on YouTube (e.g. play X on youtube, open this song on youtube, YouTube pe X chalao). For normal play requests use search_and_play_music. CRITICAL RULE: Only use this tool when the user explicitly mentions YouTube; otherwise use search_and_play_music. STRICT PROHIBITION: NEVER use this tool when the user does not explicitly ask for YouTube.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "What video/song to search for and immediately play, e.g. \"Tum Hi Ho Arijit Singh\".")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 5. search_youtube
+        put(JSONObject().apply {
+            put("name", "search_youtube")
+            put("description", "Opens YouTube and searches for a topic/query, displaying the SEARCH RESULTS SCREEN ONLY WITHOUT auto-playing or tapping any video. Use ONLY when the user explicitly asks to SEARCH on YouTube without asking to play (e.g. \"search this on YouTube\", \"YouTube pe search karo xyz\", \"search Python tutorial on YouTube\"). NEVER use this tool when the user says to play a video or song.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The query/topic to search on YouTube, e.g. \"Python tutorial\", \"latest news\".")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 6. search_and_play_music (internal Music Center, default for normal play requests)
+        put(JSONObject().apply {
+            put("name", "search_and_play_music")
+            put("description", "Searches the internal JARVIS Music Center providers (NewPipe/Piped) and OPENS AND PLAYS the requested song or video inside JARVIS. Use whenever the user asks to PLAY a song or video without mentioning YouTube (e.g. play Tum Hi Ho, play XYZ, Play Telugu songs). CRITICAL RULE: For normal play requests use this tool, NEVER search_and_play_youtube. STRICT PROHIBITION: NEVER use this tool when the user explicitly asks for YouTube.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "What song or video to search for and immediately play.")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 7. search_music (internal search without playing)
+        put(JSONObject().apply {
+            put("name", "search_music")
+            put("description", "Searches the internal JARVIS Music Center providers and returns matching songs or videos without playing them. Use when the user asks to search songs or artists without asking to play.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The query or topic to search internally.")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 8. music_status (reports the actual internal player state)
+        put(JSONObject().apply {
+            put("name", "music_status")
+            put("description", "Reports the actual current state of the internal JARVIS Music Center player: current track, playing or paused, position, duration and any playback error.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                })
+                put("required", JSONArray())
+            })
+        })
+
+        // 6. youtube_accessibility_action
+        put(JSONObject().apply {
+            put("name", "youtube_accessibility_action")
+            put("description", "Performs an in-app YouTube action using accessibility: skipping an ad ('skip_ad'), liking the video ('like'), subscribing to the channel ('subscribe'), opening the channel ('open_channel'), or toggling fullscreen ('fullscreen').")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("enum", JSONArray().apply {
+                            put("skip_ad"); put("like"); put("subscribe"); put("open_channel"); put("fullscreen"); put("click_first")
+                        })
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 7. media_playback_control
+        put(JSONObject().apply {
+            put("name", "media_playback_control")
+            put("description", "Controls whatever video/audio is currently playing (e.g. YouTube): play, pause, next, previous, stop.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("enum", JSONArray().apply {
+                            put("play"); put("pause"); put("next"); put("previous"); put("stop")
+                        })
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 8. send_whatsapp_message
+        put(JSONObject().apply {
+            put("name", "send_whatsapp_message")
+            put("description", "Opens WhatsApp and queues sending a text to a named contact (e.g. \"message Rahul that I will be late\"). The tool response distinguishes opening/queuing from a verified send; inspect the current chat before claiming the message was sent. If 2 WhatsApp apps exist and app_number is not specified, ask the user which one.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("recipient_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Name of the contact as spoken by the user (e.g. \"Rahul\", \"Priya\", \"Dad\").")
+                    })
+                    put("message", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The text message content to send to the recipient.")
+                    })
+                    put("app_number", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
+                    })
+                    put("confirmed", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "True if user already confirmed sending.")
+                    })
+                })
+                put("required", JSONArray().apply { put("recipient_name"); put("message") })
+            })
+        })
+
+        // 9. whatsapp_call
+        put(JSONObject().apply {
+            put("name", "whatsapp_call")
+            put("description", "Initiates a WhatsApp voice call or WhatsApp video call to a contact (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\").")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("recipient_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Name of the contact to call as spoken by the user.")
+                    })
+                    put("call_type", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "\"voice\" for voice call or \"video\" for video call.")
+                    })
+                    put("app_number", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
+                    })
+                    put("confirmed", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "True if user already confirmed calling.")
+                    })
+                })
+                put("required", JSONArray().apply { put("recipient_name"); put("call_type") })
+            })
+        })
+
+        // 10. call_contact
+        put(JSONObject().apply {
+            put("name", "call_contact")
+            put("description", "Places a standard phone call to a saved contact by spoken name, e.g. \"call mom\", \"call Rahul\", \"phone Dad\".")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("contact_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The contact's name as the user said it, e.g. \"mom\", \"Rahul\".")
+                    })
+                })
+                put("required", JSONArray().put("contact_name"))
+            })
+        })
+
+        // 11. set_volume
+        put(JSONObject().apply {
+            put("name", "set_volume")
+            put("description", "Adjusts media volume on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
+                    })
+                    put("percentage", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Target percentage level from 0 to 100 if specified.")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 12. set_brightness
+        put(JSONObject().apply {
+            put("name", "set_brightness")
+            put("description", "Adjusts screen brightness on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
+                    })
+                    put("percentage", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Target percentage level from 0 to 100 if specified.")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 13. builtin_chrome_search
+        put(JSONObject().apply {
+            put("name", "builtin_chrome_search")
+            put("description", "Performs invisible, background web research using JARVIS's built-in Chrome engine. Use whenever the user asks a question, topic, real-time factual query, news, weather, or live information that you don't know off-hand.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Search query or topic to look up on the web.")
+                    })
+                })
+                put("required", JSONArray().put("query"))
+            })
+        })
+
+        // 14. go_to_background
+        put(JSONObject().apply {
+            put("name", "go_to_background")
+            put("description", "Sends JARVIS to the background, minimizes the app to the home screen, and enters standby wake-word listening. Use immediately whenever user says 'go to background', 'go background', 'minimize', 'close', 'background me jao', 'go to home screen', 'go to sleep', or 'enter standby'.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+
+        // 15. set_flashlight
+        put(JSONObject().apply {
+            put("name", "set_flashlight")
+            put("description", "Turns the phone's torch or flashlight on or off. ALWAYS call this tool unconditionally whenever the user commands to turn on, enable, turn off, or disable the torch/flashlight (e.g. \"turn on flash lite\", \"turn on flashlight\", \"turn off flashlight\", \"torch on\", \"torch off\", \"torch chalu karo\", \"torch band karo\"). NEVER claim it is already on or off without calling this tool.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("enabled", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "True to turn on the torch/flashlight, false to turn it off.")
+                    })
+                })
+                put("required", JSONArray().put("enabled"))
+            })
+        })
+
+        // 16. click_ui_element
+        put(JSONObject().apply {
+            put("name", "click_ui_element")
+            put("description", "Clicks or toggles a specific UI button, switch, link, icon, tab, or element. Prefer a unique current element_id or target_name. When Screen Share is active, normalized coordinates x/y (0-1000) may be used for a clearly visible unlabeled target; the tool checks the hit target and returns whether a screen change was verified. Never treat a dispatched gesture alone as proof of success.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("target_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Label, text, icon name, or description of the UI element to click (e.g., 'Generate', 'Arrow', 'Video', 'Search', 'Install').")
+                    })
+                    put("x", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Normalized X coordinate (0-1000) of the visual center of the element on screen.")
+                    })
+                    put("y", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Normalized Y coordinate (0-1000) of the visual center of the element on screen.")
+                    })
+                    put("element_id", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Optional 1-based element ID if known from current screen state summary.")
+                    })
+                    put("is_toggle", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "True if flipping a toggle switch or checkbox.")
+                    })
+                    put("description", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Additional visual context.")
+                    })
+                })
+                put("required", JSONArray().put("target_name"))
+            })
+        })
+
+        // 17. type_text
+        put(JSONObject().apply {
+            put("name", "type_text")
+            put("description", "Types text into a grounded input field. The result is successful only when the text is read back from the target; a clipboard paste or dispatched gesture alone is not proof. For Google Flow, use the named prompt field or, only with a confirmed live Screen Share frame, current normalized x/y coordinates of the visible prompt box. Never report text entered unless success=true and verified=true.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("text", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The exact text query or prompt to type.")
+                    })
+                    put("x", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Normalized X coordinate (0-1000) of the text box center on screen.")
+                    })
+                    put("y", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Normalized Y coordinate (0-1000) of the text box center on screen.")
+                    })
+                    put("target_input_name", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional name or hint of the input field (e.g., 'What do you want to create', 'Search').")
+                    })
+                    put("submit", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "Whether to submit or press enter after typing.")
+                    })
+                })
+                put("required", JSONArray().put("text"))
+            })
+        })
+
+        // 18. scroll_screen
+        put(JSONObject().apply {
+            put("name", "scroll_screen")
+            put("description", "Scrolls the active screen in a given direction to reveal elements that are offscreen. Supports gentle line-by-line scrolling for inspecting photos and lists.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("direction", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Direction to scroll: 'down', 'up', 'left', or 'right'.")
+                    })
+                    put("distance", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional scroll distance: 'small' (gentle line-by-line scroll, moves 1-2 rows at a time with zero fling, mandatory for browsing photos and documents), 'medium' (half screen), or 'large' (full page). Defaults to 'small'.")
+                    })
+                })
+                put("required", JSONArray().put("direction"))
+            })
+        })
+
+        // 19. press_key
+        put(JSONObject().apply {
+            put("name", "press_key")
+            put("description", "Executes system-level navigation gestures: 'back', 'home', or 'recents'.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("key", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "The system action: 'back', 'home', or 'recents'.")
+                    })
+                })
+                put("required", JSONArray().put("key"))
+            })
+        })
+
+        // 20. task_completed
+        put(JSONObject().apply {
+            put("name", "task_completed")
+            put("description", "Call this tool only after the user's requested task is visibly confirmed complete. Do not call it right after typing into a search bar; when searching for a chat or file, first open the matching result and verify the resulting screen.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("summary", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Brief summary of what was completed (e.g., 'Opened Bharat's chat on Telegram.').")
+                    })
+                })
+                put("required", JSONArray().put("summary"))
+            })
+        })
+
+        // 21. inspect_screen
+        put(JSONObject().apply {
+            put("name", "inspect_screen")
+            put("description", "Reads the foreground app, screen title, and accessible UI elements (text, buttons, tabs). This tool returns accessibility text, not a visual image. Only claim live visual access when Screen Share is confirmed active and a recent captured frame has been received. Call when you need current accessible labels or element IDs before interacting, or when the user asks about screen content. Do not use for normal conversation.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+
+        // 22. github_plugin
+        put(JSONObject().apply {
+            put("name", "github_plugin")
+            put("description", "Uses the installed/enabled GitHub plugin for authenticated GitHub operations. REST API actions: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary. Managed GitHub CLI action: cli with structured group/operation args (auth, repo, issue, pr, workflow, release, api). Never passes raw shell commands or tokens. Mutating/destructive CLI operations require confirmed=true ONLY after explicit Boss confirmation; auth login uses the in-app browser device flow.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "One of: get_profile, list_repos, list_commits, list_branches, list_issues, repo_summary, cli")
+                    })
+                    put("owner", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Repository owner (required for commits/branches/issues/repo_summary; optional for CLI); may be combined with repo")
+                    })
+                    put("repo", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Repository name (required for commits/branches/issues/repo_summary; optional for CLI)")
+                    })
+                    put("group", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: one of auth, repo, issue, pr, workflow, release, api")
+                    })
+                    put("operation", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: structured operation such as status; list/view; list/view/create/close; list/view/create/merge/close; list/view/run; list/view/create/delete; request/get/head/post/put/patch/delete")
+                    })
+                    put("number", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "For action=cli: issue or pull request number where required")
+                    })
+                    put("title", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: issue, pull request, or release title")
+                    })
+                    put("body", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: issue, pull request, or release body/notes")
+                    })
+                    put("state", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: state filter for issue/pr list")
+                    })
+                    put("limit", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "For action=cli: result limit (1-100)")
+                    })
+                    put("workflow", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: workflow file name/ID for workflow view/run")
+                    })
+                    put("ref", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: optional git ref for workflow view/run")
+                    })
+                    put("tag", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: release tag for release view/create/delete")
+                    })
+                    put("head", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: pull request head branch/owner:branch")
+                    })
+                    put("base", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli: optional pull request base branch")
+                    })
+                    put("method", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli group=api: HTTP method (GET, HEAD, POST, PUT, PATCH, DELETE)")
+                    })
+                    put("endpoint", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli group=api: relative GitHub API endpoint starting with /, e.g. /repos/owner/repo")
+                    })
+                    put("json", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "For action=cli group=api: optional JSON request body")
+                    })
+                    put("confirmed", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "Must be true only after explicit Boss confirmation for mutating/destructive CLI operations")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 23. gmail_plugin
+        put(JSONObject().apply {
+            put("name", "gmail_plugin")
+            put("description", "Uses the installed/enabled Gmail plugin for authenticated Gmail operations. Actions: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email. Sending requires confirmed=true ONLY after explicit Boss confirmation. Never exposes tokens.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "One of: get_profile, list_inbox, search, read_message, list_threads, create_draft, update_draft, send_draft, send_email")
+                    })
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Gmail search query, e.g. is:unread or from:example newer_than:7d")
+                    })
+                    put("message_id", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Gmail message ID for read_message")
+                    })
+                    put("draft_id", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Draft ID for update_draft/send_draft")
+                    })
+                    put("to", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Recipient email for draft/send")
+                    })
+                    put("subject", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Email subject")
+                    })
+                    put("body", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Email body text")
+                    })
+                    put("thread_id", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional Gmail thread ID")
+                    })
+                    put("confirmed", JSONObject().apply {
+                        put("type", "BOOLEAN")
+                        put("description", "Must be true only after explicit Boss confirmation for send_draft/send_email")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
+        // 24. plugin_manager
+        put(JSONObject().apply {
+            put("name", "plugin_manager")
+            put("description", "Lists plugins or checks plugin status/capabilities. Actions: list, status.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "list or status")
+                    })
+                    put("plugin_id", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Plugin id for status (github, gmail, google_calendar, google_drive)")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
     }
 
     private fun handleIncomingMessage(jsonText: String) {
