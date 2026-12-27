@@ -280,6 +280,21 @@ class JarvisConversationService : Service() {
         fun sendTextMessage(text: String): TextMessageResult {
             val clean = text.trim()
             if (clean.isEmpty()) return TextMessageResult.REJECTED
+
+            // Local Smart Location handling: keep private location data out of external AI providers.
+            if (com.jarvis.assistant.location.SmartLocationCommandHandler.isLocationCommand(clean)) {
+                val appCtx = JarvisApp.instance.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val answer = try {
+                        com.jarvis.assistant.location.SmartLocationCommandHandler.handle(appCtx, clean)
+                    } catch (_: Exception) {
+                        "I couldn't complete that location request."
+                    }
+                    JarvisApp.instance.chatRepository.addTurn(clean, answer)
+                }
+                return TextMessageResult.SENT
+            }
+
             val instance = activeInstance
             val ws = instance?.liveWebSocket
             if (instance != null && _isSessionOn.value && ws != null && ws.isSessionReady()) {
@@ -1956,6 +1971,50 @@ class JarvisConversationService : Service() {
                 val result = JSONObject()
 
                 when (name) {
+                    "smart_location" -> {
+                        val action = args.optString("action", "").trim().lowercase()
+                        val destination = args.optString("destination", "").trim().ifBlank { null }
+                        val query = args.optString("query", "").trim().ifBlank { null }
+                        val mode = args.optString("mode", "road").trim().lowercase()
+                        val reminderId = args.optString("reminder_id", "").trim().ifBlank { null }
+                        val text = when (action) {
+                            "current_location" -> com.jarvis.assistant.location.SmartLocationCommandHandler.handle(this@JarvisConversationService, "current location cheppu")
+                            "distance" -> {
+                                val dest = destination ?: query
+                                if (dest.isNullOrBlank()) "Which destination do you want the distance to?"
+                                else {
+                                    val phrasing = if (mode == "straight_line") "straight line distance to $dest" else "road distance to $dest"
+                                    com.jarvis.assistant.location.SmartLocationCommandHandler.handle(this@JarvisConversationService, phrasing)
+                                }
+                            }
+                            "nearby_places" -> com.jarvis.assistant.location.SmartLocationCommandHandler.handle(this@JarvisConversationService, "nearest ${query ?: destination ?: "petrol bunk"}")
+                            "add_reminder" -> {
+                                val dest = destination ?: query
+                                if (dest.isNullOrBlank()) "Which place should I remind you about?"
+                                else com.jarvis.assistant.location.SmartLocationCommandHandler.handle(this@JarvisConversationService, "remind when near $dest")
+                            }
+                            "list_reminders" -> {
+                                val prefs = com.jarvis.assistant.location.LocationPrefs(this@JarvisConversationService)
+                                val tasks = prefs.getTasks()
+                                if (tasks.isEmpty()) "No location reminders/tasks saved."
+                                else "Location reminders: " + tasks.take(10).joinToString("; ") { "${it.id}: ${it.label} [${if (it.enabled) "ON" else "OFF"}] ${it.lastStatus}" }
+                            }
+                            "delete_reminder" -> {
+                                val prefs = com.jarvis.assistant.location.LocationPrefs(this@JarvisConversationService)
+                                if (reminderId.isNullOrBlank()) "Which reminder id should I delete? Use list_reminders first."
+                                else {
+                                    prefs.removeTask(reminderId)
+                                    com.jarvis.assistant.location.SmartLocationScheduler.cancelAll(this@JarvisConversationService)
+                                    com.jarvis.assistant.location.SmartLocationScheduler.scheduleIfNeeded(this@JarvisConversationService)
+                                    "Reminder deleted."
+                                }
+                            }
+                            else -> "Unsupported smart_location action."
+                        }
+                        result.put("success", !text.startsWith("Unsupported"))
+                        result.put("message", text)
+                        result.put("local_only", true)
+                    }
                     "open_app" -> {
                         val appName = args.optString("app_name", "")
                         val appNumber = if (args.has("app_number")) args.optInt("app_number", 1) else null

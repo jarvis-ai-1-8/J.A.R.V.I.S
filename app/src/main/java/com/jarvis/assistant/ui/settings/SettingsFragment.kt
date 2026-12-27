@@ -42,6 +42,7 @@ class SettingsFragment : Fragment() {
 
         loadUserData()
         setupClickListeners()
+        refreshSmartLocationStatus()
     }
 
     override fun onResume() {
@@ -49,6 +50,7 @@ class SettingsFragment : Fragment() {
         if (_binding != null) {
             com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
             loadUserData()
+            refreshSmartLocationStatus()
         }
     }
 
@@ -164,6 +166,9 @@ class SettingsFragment : Fragment() {
         binding.rowPermissions.setOnClickListener {
             startActivity(Intent(requireContext(), PermissionActivity::class.java))
         }
+        binding.rowSmartLocation.setOnClickListener {
+            startActivity(Intent(requireContext(), com.jarvis.assistant.location.SmartLocationActivity::class.java))
+        }
 
         binding.rowOverlayAvatars.setOnClickListener {
             startActivity(Intent(requireContext(), OverlayAvatarActivity::class.java))
@@ -272,6 +277,21 @@ class SettingsFragment : Fragment() {
             startActivity(intent)
         } catch (_: Exception) {
             Toast.makeText(requireContext(), "Unable to open link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshSmartLocationStatus() {
+        try {
+            val ctx = context ?: return
+            val prefs = com.jarvis.assistant.location.LocationPrefs(ctx)
+            val fg = com.jarvis.assistant.util.PermissionHelper.hasLocationPermission(ctx)
+            val bg = com.jarvis.assistant.util.PermissionHelper.hasBackgroundLocationPermission(ctx)
+            val tasks = prefs.getTasks().count { it.enabled }
+            val perm = when { fg && bg -> "FG+BG granted"; fg -> "FG granted"; else -> "Permission off" }
+            val bgState = if (prefs.backgroundTasksEnabled) "BG on" else "BG off"
+            val last = if (prefs.lastCheckAtMs <= 0L) "never" else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(prefs.lastCheckAtMs))
+            binding.tvSmartLocationStatus.text = "$perm • $bgState • tasks: $tasks • last: $last"
+        } catch (_: Exception) {
         }
     }
 

@@ -21,7 +21,7 @@ class PluginManagerTest {
     @Test
     fun catalogContainsRequiredPlugins() {
         val ids = PluginCatalog.all().map { it.id }
-        assertEquals(listOf("github", "gmail", "google_calendar", "google_drive"), ids)
+        assertEquals(listOf("github", "gmail", "google_calendar", "google_drive", "discord"), ids)
     }
 
     @Test

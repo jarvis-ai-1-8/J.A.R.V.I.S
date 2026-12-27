@@ -452,6 +452,46 @@ class GeminiLiveWebSocket(
             })
         })
 
+        // 8b. smart_location (local-only location utilities; no raw coords sent back to model)
+        put(JSONObject().apply {
+            put("name", "smart_location")
+            put("description", "Handles location requests locally on device: current location, distance to a place, nearby places, and location reminders. Use for user requests like 'where am I', 'distance to Hyderabad', 'nearest petrol bunk', or 'remind me when near X'. Never include or request raw GPS coordinates. Results are local/user-facing summaries.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("action", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Action to perform.")
+                        put("enum", JSONArray().apply {
+                            put("current_location"); put("distance"); put("nearby_places"); put("add_reminder"); put("list_reminders"); put("delete_reminder")
+                        })
+                    })
+                    put("destination", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Destination place/city/address for distance or reminder.")
+                    })
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Nearby-place category/query like petrol bunk, hospital, pharmacy, restaurant, ATM, railway station.")
+                    })
+                    put("mode", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Distance mode: road or straight_line.")
+                        put("enum", JSONArray().apply { put("road"); put("straight_line") })
+                    })
+                    put("radius_meters", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Reminder radius in meters (50-5000).")
+                    })
+                    put("reminder_id", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Reminder id for delete_reminder.")
+                    })
+                })
+                put("required", JSONArray().put("action"))
+            })
+        })
+
         // 6. youtube_accessibility_action
         put(JSONObject().apply {
             put("name", "youtube_accessibility_action")

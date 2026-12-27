@@ -47,6 +47,19 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun hasBackgroundLocationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            hasLocationPermission(context)
+        }
+    }
+
+    fun canRequestBackgroundLocationNow(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
     fun hasContactsPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
             context,

@@ -25,6 +25,7 @@ class GeminiLiveMcpDeclarationsTest {
         "search_and_play_music",
         "search_music",
         "music_status",
+        "smart_location",
         "youtube_accessibility_action",
         "media_playback_control",
         "send_whatsapp_message",
